@@ -10,6 +10,15 @@ from app.agent.tools.definitions import (
     SearchCompanyInput,
     SearchCompanyTool,
 )
+from app.agent.tools.outreach import (
+    DraftOutreachEmailInput,
+    DraftOutreachEmailTool,
+    OutreachChannel,
+    OutreachDeliveryResult,
+    SendOutreachEmailInput,
+    SendOutreachEmailTool,
+    SimulatedOutreachChannel,
+)
 from app.agent.tools.registry import ToolRegistry, get_default_registry
 
 __all__ = [
@@ -23,6 +32,13 @@ __all__ = [
     "FetchWebpageTool",
     "EvaluateLeadFitInput",
     "EvaluateLeadFitTool",
+    "DraftOutreachEmailInput",
+    "DraftOutreachEmailTool",
+    "SendOutreachEmailInput",
+    "SendOutreachEmailTool",
+    "OutreachChannel",
+    "OutreachDeliveryResult",
+    "SimulatedOutreachChannel",
     "ToolRegistry",
     "get_default_registry",
 ]
