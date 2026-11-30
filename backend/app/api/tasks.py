@@ -77,11 +77,8 @@ async def _get_active_task_or_404(task_id: str, db: AsyncSession):
     return task, t_repo
 
 
-@router.get("/{task_id}", response_model=TaskResponse)
-async def get_task(task_id: str, db: AsyncSession = Depends(get_db)) -> TaskResponse:
-    """Fetch task status, worker lease info, token consumption, and final answer."""
-    task, _ = await _get_active_task_or_404(task_id, db)
-
+def to_task_response(task: Any) -> TaskResponse:
+    """Serialize a persisted Task ORM row into TaskResponse."""
     return TaskResponse(
         id=task.id,
         session_id=task.session_id,
@@ -100,6 +97,13 @@ async def get_task(task_id: str, db: AsyncSession = Depends(get_db)) -> TaskResp
         updated_at=task.updated_at,
         completed_at=task.completed_at,
     )
+
+
+@router.get("/{task_id}", response_model=TaskResponse)
+async def get_task(task_id: str, db: AsyncSession = Depends(get_db)) -> TaskResponse:
+    """Fetch task status, worker lease info, token consumption, and final answer."""
+    task, _ = await _get_active_task_or_404(task_id, db)
+    return to_task_response(task)
 
 
 @router.get("/{task_id}/steps", response_model=list[TaskStepResponse])
