@@ -1,8 +1,20 @@
+from datetime import datetime
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
 from app.research.models import EvidenceCitation
+
+
+class PendingApprovalSummary(BaseModel):
+    """Compact summary of a tool execution awaiting human review."""
+
+    tool_execution_id: str
+    tool_name: str
+    tool_call_id: str
+    input_arguments: dict[str, Any] = Field(default_factory=dict)
+    step_index: int = 0
+    created_at: datetime
 
 
 class ToolCallRecord(BaseModel):
@@ -39,6 +51,14 @@ class AgentRunResult(BaseModel):
     )
     task_id: Optional[str] = Field(
         default=None, description="Persistent task ID when executed with DB persistence"
+    )
+    status: str = Field(
+        default="COMPLETED",
+        description="Workflow status: COMPLETED | WAITING_FOR_APPROVAL | FAILED | INTERRUPTED | CANCELLED",
+    )
+    pending_approvals: list[PendingApprovalSummary] = Field(
+        default_factory=list,
+        description="Pending approval requests when status is WAITING_FOR_APPROVAL",
     )
 
 
@@ -190,6 +210,10 @@ class AgentRunRequest(BaseModel):
     session_id: Optional[str] = Field(
         default=None, description="Optional persistent session ID for stateful memory"
     )
+    allow_write_tools: bool = Field(
+        default=False,
+        description="Opt-in to enable WRITE_ACTION and approval-gated outreach tools",
+    )
 
     @model_validator(mode="after")
     def validate_goal_or_company(self) -> "AgentRunRequest":
@@ -228,3 +252,5 @@ class AgentRunResponse(BaseModel):
     latency_ms: float
     session_id: Optional[str] = None
     task_id: Optional[str] = None
+    status: str = "COMPLETED"
+    pending_approvals: list[PendingApprovalSummary] = Field(default_factory=list)

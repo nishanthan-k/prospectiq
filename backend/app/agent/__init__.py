@@ -8,6 +8,7 @@ from app.agent.models import (
     AgentRunRequest,
     AgentRunResponse,
     AgentRunResult,
+    PendingApprovalSummary,
     QualificationVerdict,
     ToolCallRecord,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "AgentRunRequest",
     "AgentRunResponse",
     "AgentRunResult",
+    "PendingApprovalSummary",
     "AgentInvestigateRequest",
     "AgentInvestigateResponse",
     "AgentQualifyRequest",
