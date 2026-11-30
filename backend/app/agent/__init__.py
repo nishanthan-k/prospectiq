@@ -13,7 +13,12 @@ from app.agent.models import (
     ToolCallRecord,
 )
 from app.agent.runner import AgentRunner
-from app.agent.service import investigate_company, qualify_company, run_sales_agent
+from app.agent.service import (
+    finalize_agent_run_response,
+    investigate_company,
+    qualify_company,
+    run_sales_agent,
+)
 from app.agent.tools import (
     DEFAULT_PLATFORM_ICP_CRITERIA,
     BaseTool,
@@ -35,12 +40,29 @@ from app.agent.tools import (
     ToolRegistry,
     get_default_registry,
 )
+from app.agent.workflows import (
+    WorkflowNotFoundError,
+    approve_tool_execution,
+    cancel_workflow_task,
+    reconcile_unknown_tool,
+    reject_tool_execution,
+    resume_interrupted_task,
+    sweep_expired_workflow_leases,
+)
 
 __all__ = [
     "AgentRunner",
     "run_sales_agent",
+    "finalize_agent_run_response",
     "investigate_company",
     "qualify_company",
+    "WorkflowNotFoundError",
+    "approve_tool_execution",
+    "reject_tool_execution",
+    "resume_interrupted_task",
+    "reconcile_unknown_tool",
+    "cancel_workflow_task",
+    "sweep_expired_workflow_leases",
     "AgentRunRequest",
     "AgentRunResponse",
     "AgentRunResult",
