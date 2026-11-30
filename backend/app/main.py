@@ -17,7 +17,7 @@ from app.agent import (
     run_sales_agent,
     sweep_expired_workflow_leases,
 )
-from app.api import sessions_router, tasks_router
+from app.api import sessions_router, tasks_router, workflows_router
 from app.core.config import get_settings
 from app.core.logger import log
 from app.db import close_db, get_db
@@ -61,6 +61,7 @@ async def llm_timeout_handler(_request: Request, exc: LLMTimeoutError) -> JSONRe
 api_router = APIRouter(prefix="/api")
 api_router.include_router(sessions_router)
 api_router.include_router(tasks_router)
+api_router.include_router(workflows_router)
 
 
 @app.get("/health")
