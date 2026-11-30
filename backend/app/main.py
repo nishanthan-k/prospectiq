@@ -15,6 +15,7 @@ from app.agent import (
     investigate_company,
     qualify_company,
     run_sales_agent,
+    sweep_expired_workflow_leases,
 )
 from app.api import sessions_router, tasks_router
 from app.core.config import get_settings
@@ -35,6 +36,10 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_gemini_client()
+    try:
+        await sweep_expired_workflow_leases()
+    except Exception as exc:
+        log.warning(f"Startup lease sweep skipped (DB unavailable or uninitialized): {exc}")
     yield
     await close_gemini_client()
     await close_db()

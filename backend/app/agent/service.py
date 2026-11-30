@@ -12,6 +12,7 @@ from app.agent.models import (
     AgentQualifyResponse,
     AgentRunRequest,
     AgentRunResponse,
+    AgentRunResult,
     QualificationVerdict,
     ToolCallRecord,
 )
@@ -419,12 +420,67 @@ async def qualify_company(
     )
 
 
+async def finalize_agent_run_response(
+    *,
+    request_id: str,
+    goal: str,
+    result: AgentRunResult,
+    total_latency_ms: float,
+    company_name: Optional[str] = None,
+    db: Optional[AsyncSession] = None,
+) -> AgentRunResponse:
+    """
+    Finalize an AgentRunResult into an AgentRunResponse, extracting verified citations,
+    structuring qualification verdicts, and persisting qualification memory when finalized.
+    Shared by both direct runs and workflow resume/approval endpoints.
+    """
+    citations = _extract_citations(result.final_answer, result.tool_calls)
+    qualification = _extract_qualification_verdict(
+        result.final_answer, result.tool_calls, company_name=company_name
+    )
+    if (
+        db is not None
+        and result.session_id is not None
+        and qualification is not None
+        and result.status != "WAITING_FOR_APPROVAL"
+    ):
+        s_repo = SessionRepository(db)
+        await s_repo.upsert_memory(
+            session_id=result.session_id,
+            memory_type="qualification",
+            key="qualification.latest",
+            value=qualification.model_dump(),
+            source_url=None,
+            source_quote=None,
+            confidence=0.80,
+            is_verified=False,
+        )
+        await db.commit()
+
+    return AgentRunResponse(
+        request_id=request_id,
+        goal=goal,
+        final_answer=result.final_answer,
+        steps_taken=result.steps_taken,
+        is_completed=result.is_completed,
+        status=result.status,
+        pending_approvals=result.pending_approvals,
+        tool_calls=result.tool_calls,
+        citations=citations,
+        qualification=qualification,
+        total_tokens=result.total_tokens,
+        latency_ms=total_latency_ms,
+        session_id=result.session_id,
+        task_id=result.task_id,
+    )
+
+
 async def run_sales_agent(
     request: AgentRunRequest, db: Optional[AsyncSession] = None
 ) -> AgentRunResponse:
     """
     Unified autonomous sales agent execution (Investigate + Qualify = Run).
-    Supports open-ended goals as well as automated qualification.
+    Supports open-ended goals, optional outreach approval workflows, and automated qualification.
     """
     request_id = f"agt_{uuid.uuid4().hex[:8]}"
     start_time = time.perf_counter()
@@ -441,6 +497,7 @@ async def run_sales_agent(
         company_name=request.company_name,
         domain=request.domain,
         max_steps=request.max_steps,
+        allow_write_tools=request.allow_write_tools,
     ).info(f"[{request_id}] Starting sales agent run: '{effective_goal}'")
 
     runner = AgentRunner(
@@ -456,25 +513,8 @@ async def run_sales_agent(
         request_id=request_id,
         db=db,
         session_id=request.session_id,
+        allow_write_tools=request.allow_write_tools,
     )
-
-    citations = _extract_citations(result.final_answer, result.tool_calls)
-    qualification = _extract_qualification_verdict(
-        result.final_answer, result.tool_calls, company_name=request.company_name
-    )
-    if db is not None and result.session_id is not None and qualification is not None:
-        s_repo = SessionRepository(db)
-        await s_repo.upsert_memory(
-            session_id=result.session_id,
-            memory_type="qualification",
-            key="qualification.latest",
-            value=qualification.model_dump(),
-            source_url=None,
-            source_quote=None,
-            confidence=0.80,
-            is_verified=False,
-        )
-        await db.commit()
 
     total_latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -482,23 +522,19 @@ async def run_sales_agent(
         request_id=request_id,
         steps_taken=result.steps_taken,
         is_completed=result.is_completed,
+        status=result.status,
         total_tokens=result.total_tokens,
         latency_ms=total_latency_ms,
     ).info(
-        f"[{request_id}] Agent run finished in {result.steps_taken} steps ({total_latency_ms}ms)"
+        f"[{request_id}] Agent run finished in {result.steps_taken} steps "
+        f"(status={result.status}, {total_latency_ms}ms)"
     )
 
-    return AgentRunResponse(
+    return await finalize_agent_run_response(
         request_id=request_id,
         goal=effective_goal,
-        final_answer=result.final_answer,
-        steps_taken=result.steps_taken,
-        is_completed=result.is_completed,
-        tool_calls=result.tool_calls,
-        citations=citations,
-        qualification=qualification,
-        total_tokens=result.total_tokens,
-        latency_ms=total_latency_ms,
-        session_id=result.session_id,
-        task_id=result.task_id,
+        result=result,
+        total_latency_ms=total_latency_ms,
+        company_name=request.company_name,
+        db=db,
     )
