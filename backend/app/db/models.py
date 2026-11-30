@@ -75,6 +75,10 @@ class Task(Base):
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     max_steps: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
     steps_taken: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    allow_write_tools: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    allowed_tools: Mapped[Optional[list[str]]] = mapped_column(JSON, nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    initial_messages: Mapped[Optional[list[dict[str, Any]]]] = mapped_column(JSON, nullable=True)
     final_answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -96,6 +100,9 @@ class Task(Base):
     )
     tool_executions: Mapped[list["ToolExecution"]] = relationship(
         "ToolExecution", back_populates="task", cascade="all, delete-orphan"
+    )
+    outreach_dispatches: Mapped[list["OutreachDispatch"]] = relationship(
+        "OutreachDispatch", back_populates="task", cascade="all, delete-orphan"
     )
 
 
@@ -148,6 +155,10 @@ class ToolExecution(Base):
     latency_ms: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     permission_level: Mapped[str] = mapped_column(String(32), default="read_only", nullable=False)
     approval_status: Mapped[str] = mapped_column(String(32), default="NONE", nullable=False)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reviewed_arguments: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
     )
@@ -155,6 +166,48 @@ class ToolExecution(Base):
 
     task: Mapped["Task"] = relationship("Task", back_populates="tool_executions")
     step: Mapped[Optional["TaskStep"]] = relationship("TaskStep", back_populates="tool_executions")
+    outreach_dispatch: Mapped[Optional["OutreachDispatch"]] = relationship(
+        "OutreachDispatch",
+        back_populates="tool_execution",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+
+
+class OutreachDispatch(Base):
+    """Transactional outbox record enforcing at-most-once outreach dispatches."""
+
+    __tablename__ = "outreach_dispatches"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: _new_id("disp"))
+    task_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tool_execution_id: Mapped[str] = mapped_column(
+        String(32),
+        ForeignKey("tool_executions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    idempotency_key: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False, index=True
+    )
+    recipient_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    subject: Mapped[str] = mapped_column(String(500), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    channel: Mapped[str] = mapped_column(String(64), default="email", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="SENDING", nullable=False, index=True)
+    provider_message_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="outreach_dispatches")
+    tool_execution: Mapped["ToolExecution"] = relationship(
+        "ToolExecution", back_populates="outreach_dispatch"
+    )
 
 
 class SessionMemory(Base):

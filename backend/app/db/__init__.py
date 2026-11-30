@@ -1,7 +1,7 @@
 """Database package for ProspectIQ async persistence."""
 
-from app.db.models import Session, SessionMemory, Task, TaskStep, ToolExecution
-from app.db.repositories import SessionRepository, TaskRepository
+from app.db.models import OutreachDispatch, Session, SessionMemory, Task, TaskStep, ToolExecution
+from app.db.repositories import SessionRepository, TaskConflictError, TaskRepository
 from app.db.session import (
     Base,
     check_db_connection,
@@ -14,10 +14,12 @@ from app.db.session import (
 
 __all__ = [
     "Base",
+    "OutreachDispatch",
     "Session",
     "SessionMemory",
     "SessionRepository",
     "Task",
+    "TaskConflictError",
     "TaskRepository",
     "TaskStep",
     "ToolExecution",
