@@ -6,6 +6,7 @@ from app.agent.tools.definitions import (
     FetchWebpageTool,
     SearchCompanyTool,
 )
+from app.agent.tools.outreach import DraftOutreachEmailTool, SendOutreachEmailTool
 from app.core.logger import log
 
 
@@ -120,4 +121,6 @@ def get_default_registry() -> ToolRegistry:
     registry.register(SearchCompanyTool())
     registry.register(FetchWebpageTool())
     registry.register(EvaluateLeadFitTool())
+    registry.register(DraftOutreachEmailTool())
+    registry.register(SendOutreachEmailTool())
     return registry
