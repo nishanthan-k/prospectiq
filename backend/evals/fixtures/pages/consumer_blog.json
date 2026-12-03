@@ -1,0 +1,23 @@
+{
+  "fixture_id": "consumer_blog",
+  "pages": {
+    "https://wanderblog.example": {
+      "title": "Elena's Travel & Food Journal",
+      "content": "Welcome to Elena's personal travel diary sharing budget backpacking itineraries, street food photography, hostel reviews, and train schedules across Europe and Southeast Asia for solo weekend travelers.",
+      "chunks": [
+        "Welcome to Elena's personal travel diary sharing budget backpacking itineraries, street food photography, hostel reviews, and train schedules across Europe and Southeast Asia for solo weekend travelers."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "Elena Travel Journal",
+      "url": "https://wanderblog.example",
+      "snippet": "Personal travel and budget backpacking blog.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

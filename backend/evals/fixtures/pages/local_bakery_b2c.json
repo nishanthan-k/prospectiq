@@ -1,0 +1,23 @@
+{
+  "fixture_id": "local_bakery_b2c",
+  "pages": {
+    "https://sunnycrumbbakery.example": {
+      "title": "Sunny Crumb Bakery | Fresh Artisan Bread & Pastries in Portland",
+      "content": "Sunny Crumb Bakery is a family-owned neighborhood bakery in Portland baking fresh sourdough loaves, croissants, birthday cakes, and seasonal fruit tarts every morning. Walk in Tuesday through Sunday for espresso and warm pastries baked locally in small batches for neighborhood families and walk-in guests.",
+      "chunks": [
+        "Sunny Crumb Bakery is a family-owned neighborhood bakery in Portland baking fresh sourdough loaves, croissants, birthday cakes, and seasonal fruit tarts every morning. Walk in Tuesday through Sunday for espresso and warm pastries baked locally in small batches for neighborhood families and walk-in guests."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "Sunny Crumb Bakery Portland",
+      "url": "https://sunnycrumbbakery.example",
+      "snippet": "Neighborhood artisan bread and pastry storefront open daily.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

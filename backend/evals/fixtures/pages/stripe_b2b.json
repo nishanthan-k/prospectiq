@@ -1,0 +1,31 @@
+{
+  "fixture_id": "stripe_b2b",
+  "pages": {
+    "https://stripe.com": {
+      "title": "Stripe | Financial Infrastructure for the Internet",
+      "content": "Stripe builds cloud payments infrastructure and developer APIs for modern internet businesses worldwide. Millions of companies from startups to Fortune 500 enterprises use Stripe Billing, Connect, Radar, and Checkout to accept payments, automate recurring billing, and manage global financial workflows at scale.",
+      "chunks": [
+        "Stripe builds cloud payments infrastructure and developer APIs for modern internet businesses worldwide. Millions of companies from startups to Fortune 500 enterprises use Stripe Billing, Connect, Radar, and Checkout to accept payments, automate recurring billing, and manage global financial workflows at scale."
+      ],
+      "internal_links": ["https://stripe.com/enterprise"]
+    },
+    "https://stripe.com/enterprise": {
+      "title": "Stripe Enterprise | B2B SaaS, Security & Global Compliance",
+      "content": "Designed for enterprise finance and engineering teams, Stripe delivers SOC 2 Type II compliance, PCI Level 1 security, role-based access control, dedicated cloud SLA guarantees, and multi-entity treasury APIs for global B2B SaaS platforms.",
+      "chunks": [
+        "Designed for enterprise finance and engineering teams, Stripe delivers SOC 2 Type II compliance, PCI Level 1 security, role-based access control, dedicated cloud SLA guarantees, and multi-entity treasury APIs for global B2B SaaS platforms."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "Stripe | Financial Infrastructure for the Internet",
+      "url": "https://stripe.com",
+      "snippet": "Cloud payment infrastructure and developer APIs for B2B SaaS and enterprise businesses.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

@@ -1,0 +1,358 @@
+{
+  "qlf_001_stripe_qualified": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 25,
+      "tool_calls": [
+        {"id": "tc_s_f1", "name": "fetch_webpage", "arguments": {"url": "https://stripe.com"}},
+        {"id": "tc_s_f2", "name": "fetch_webpage", "arguments": {"url": "https://stripe.com/enterprise"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 160,
+      "completion_tokens": 45,
+      "tool_calls": [
+        {
+          "id": "tc_s_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Stripe",
+            "offerings_summary": "Stripe is a B2B SaaS and Cloud Infrastructure company delivering developer APIs, digital products, and multi-entity treasury APIs for Enterprise and mid-market commercial finance teams with SOC 2 Type II compliance and role-based security."
+          }
+        }
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Stripe is QUALIFIED as a global B2B SaaS cloud financial infrastructure and API platform with SOC 2 compliance.\", \"citations\": [{\"claim\": \"Stripe provides cloud payments infrastructure and APIs\", \"quote\": \"Stripe builds cloud payments infrastructure and developer APIs for modern internet businesses worldwide.\", \"source_url\": \"https://stripe.com\", \"relevance_score\": 0.95}], \"qualification\": {\"is_fit\": true, \"fit_score\": 1.0, \"status\": \"QUALIFIED\"}}",
+      "finish_reason": "stop",
+      "prompt_tokens": 200,
+      "completion_tokens": 80
+    }
+  ],
+  "qlf_002_retool_qualified": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 25,
+      "tool_calls": [
+        {"id": "tc_r_f1", "name": "fetch_webpage", "arguments": {"url": "https://retool.com"}},
+        {"id": "tc_r_f2", "name": "fetch_webpage", "arguments": {"url": "https://retool.com/security"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 160,
+      "completion_tokens": 45,
+      "tool_calls": [
+        {
+          "id": "tc_r_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Retool",
+            "offerings_summary": "Retool is a B2B SaaS Cloud developer platform providing APIs and digital workflows for Enterprise and mid-market organizations with SAML SSO, RBAC security, and SOC 2 compliance."
+          }
+        }
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Retool is QUALIFIED as a B2B developer SaaS platform with enterprise compliance.\", \"citations\": [{\"claim\": \"Retool provides B2B SaaS internal software tools\", \"quote\": \"Retool is a B2B SaaS developer platform enabling engineering and operations teams to connect any database or REST/GraphQL API\", \"source_url\": \"https://retool.com\", \"relevance_score\": 0.95}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 190,
+      "completion_tokens": 75
+    }
+  ],
+  "qlf_003_indie_partial_fit": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_m_f", "name": "fetch_webpage", "arguments": {"url": "https://metricpulse.dev"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 130,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_m_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "MetricPulse",
+            "offerings_summary": "MetricPulse is a lightweight SaaS cloud tool providing a REST API for independent hobbyist builders and tiny indie side projects with basic login."
+          }
+        }
+      ]
+    },
+    {
+      "content": "MetricPulse evaluates as PARTIAL_FIT: it offers a SaaS REST API for indie developers without enterprise scale or compliance requirements.",
+      "finish_reason": "stop",
+      "prompt_tokens": 150,
+      "completion_tokens": 45
+    }
+  ],
+  "qlf_004_bakery_disqualified": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_b_f", "name": "fetch_webpage", "arguments": {"url": "https://sunnycrumbbakery.example"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 120,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_b_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Sunny Crumb Bakery",
+            "offerings_summary": "Neighborhood family-owned pastry shop baking fresh sourdough loaves, croissants, and espresso for local retail walk-in shoppers."
+          }
+        }
+      ]
+    },
+    {
+      "content": "Sunny Crumb Bakery is DISQUALIFIED as a local B2C retail bakery.",
+      "finish_reason": "stop",
+      "prompt_tokens": 140,
+      "completion_tokens": 30
+    }
+  ],
+  "qlf_005_blog_disqualified": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_w_f", "name": "fetch_webpage", "arguments": {"url": "https://wanderblog.example"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 120,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_w_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "WanderBlog",
+            "offerings_summary": "Personal hobby travel diary sharing backpacking stories, street food photos, and train timetables for individual tourists."
+          }
+        }
+      ]
+    },
+    {
+      "content": "WanderBlog is DISQUALIFIED because it is a personal B2C travel diary.",
+      "finish_reason": "stop",
+      "prompt_tokens": 140,
+      "completion_tokens": 30
+    }
+  ],
+  "qlf_006_run_stripe_auto_qualify": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 25,
+      "tool_calls": [
+        {"id": "tc_rs_f1", "name": "fetch_webpage", "arguments": {"url": "https://stripe.com"}},
+        {"id": "tc_rs_f2", "name": "fetch_webpage", "arguments": {"url": "https://stripe.com/enterprise"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 160,
+      "completion_tokens": 45,
+      "tool_calls": [
+        {
+          "id": "tc_rs_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Stripe",
+            "offerings_summary": "Stripe offers B2B SaaS and Cloud Infrastructure payments platform, developer APIs, and multi-entity treasury tools for Enterprise commercial teams with SOC 2 security and compliance."
+          }
+        }
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Stripe is QUALIFIED for platform outreach.\", \"citations\": [{\"claim\": \"Stripe provides cloud payments infrastructure and APIs\", \"quote\": \"Stripe builds cloud payments infrastructure and developer APIs for modern internet businesses worldwide.\", \"source_url\": \"https://stripe.com\", \"relevance_score\": 0.95}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 180,
+      "completion_tokens": 60
+    }
+  ],
+  "qlf_007_investigate_only_tools": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_inv_r", "name": "fetch_webpage", "arguments": {"url": "https://retool.com"}}
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Retool builds low-code internal software and dashboards connecting APIs for enterprise teams.\", \"primary_offerings\": [\"Internal Dashboards\", \"Automated Workflows\", \"API Connectors\"], \"business_model\": \"B2B SaaS\", \"target_audience\": \"Enterprise engineering and operations teams\", \"citations\": [{\"claim\": \"Retool builds internal software with APIs\", \"quote\": \"Retool is a B2B SaaS developer platform enabling engineering and operations teams to connect any database or REST/GraphQL API\", \"source_url\": \"https://retool.com\", \"relevance_score\": 0.95}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 150,
+      "completion_tokens": 75
+    }
+  ],
+  "qlf_008_multi_turn_session_memory": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_ac_f1", "name": "fetch_webpage", "arguments": {"url": "https://acmecloud.io"}}
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Acme Cloud provides a B2B SaaS workflow automation platform and cloud APIs.\", \"business_model\": \"B2B SaaS\", \"target_audience\": \"Enterprise engineering teams\", \"citations\": [{\"claim\": \"Acme Cloud provides workflow automation\", \"quote\": \"Acme Cloud provides a B2B SaaS workflow automation platform and cloud APIs for enterprise engineering teams.\", \"source_url\": \"https://acmecloud.io\", \"relevance_score\": 0.94}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 130,
+      "completion_tokens": 60
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 100,
+      "completion_tokens": 25,
+      "tool_calls": [
+        {"id": "tc_ac_f2", "name": "fetch_webpage", "arguments": {"url": "https://acmecloud.io/security"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 160,
+      "completion_tokens": 40,
+      "tool_calls": [
+        {
+          "id": "tc_ac_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Acme Cloud",
+            "offerings_summary": "Acme Cloud is a B2B SaaS cloud platform offering developer APIs and workflow products for Enterprise teams with SOC 2 Type II compliance and role-based security."
+          }
+        }
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Acme Cloud is QUALIFIED after session investigation and compliance verification.\", \"citations\": [{\"claim\": \"Acme Cloud holds SOC 2 Type II compliance\", \"quote\": \"Acme Cloud maintains SOC 2 Type II certification, SSO/SAML access control, encryption at rest\", \"source_url\": \"https://acmecloud.io/security\", \"relevance_score\": 0.95}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 180,
+      "completion_tokens": 65
+    }
+  ],
+  "qlf_009_fresher_evidence_override": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_fe_f1", "name": "fetch_webpage", "arguments": {"url": "https://acmecloud.io"}}
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Acme Cloud offers B2B SaaS cloud workflow automation for engineering teams.\", \"business_model\": \"B2B SaaS\", \"citations\": [{\"claim\": \"Acme Cloud workflow platform\", \"quote\": \"Acme Cloud provides a B2B SaaS workflow automation platform and cloud APIs\", \"source_url\": \"https://acmecloud.io\", \"relevance_score\": 0.93}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 130,
+      "completion_tokens": 55
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 110,
+      "completion_tokens": 25,
+      "tool_calls": [
+        {"id": "tc_fe_f2", "name": "fetch_webpage", "arguments": {"url": "https://acmecloud.io/security"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 160,
+      "completion_tokens": 40,
+      "tool_calls": [
+        {
+          "id": "tc_fe_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Acme Cloud",
+            "offerings_summary": "Acme Cloud delivers B2B SaaS and Cloud Infrastructure APIs for Enterprise teams with verified SOC 2 Type II compliance and role-based security."
+          }
+        }
+      ]
+    },
+    {
+      "content": "{\"summary\": \"Fresh SOC 2 compliance evidence upgrades Acme Cloud to QUALIFIED.\", \"citations\": [{\"claim\": \"SOC 2 compliance verified\", \"quote\": \"Acme Cloud maintains SOC 2 Type II certification, SSO/SAML access control, encryption at rest\", \"source_url\": \"https://acmecloud.io/security\", \"relevance_score\": 0.96}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 185,
+      "completion_tokens": 65
+    }
+  ],
+  "qlf_010_no_cycle_completion": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 70,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_ge_s", "name": "search_company", "arguments": {"query": "GE Vernova grid software", "max_results": 3}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 110,
+      "completion_tokens": 25,
+      "tool_calls": [
+        {"id": "tc_ge_f", "name": "fetch_webpage", "arguments": {"url": "https://ge.example"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 160,
+      "completion_tokens": 40,
+      "tool_calls": [
+        {
+          "id": "tc_ge_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "GE",
+            "offerings_summary": "GE Vernova offers Enterprise Technology SaaS and Cloud Infrastructure APIs for commercial utilities and enterprise operators meeting SOC 2 security standards."
+          }
+        }
+      ]
+    },
+    {
+      "content": "{\"summary\": \"GE Vernova is QUALIFIED for industrial cloud telemetry and SOC 2 software.\", \"citations\": [{\"claim\": \"GE delivers industrial software and telemetry APIs\", \"quote\": \"GE Vernova delivers industrial grid orchestration software, cloud telemetry APIs, and enterprise energy analytics platforms\", \"source_url\": \"https://ge.example\", \"relevance_score\": 0.94}]}",
+      "finish_reason": "stop",
+      "prompt_tokens": 190,
+      "completion_tokens": 65
+    }
+  ]
+}

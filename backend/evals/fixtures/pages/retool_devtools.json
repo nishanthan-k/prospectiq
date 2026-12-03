@@ -1,0 +1,31 @@
+{
+  "fixture_id": "retool_devtools",
+  "pages": {
+    "https://retool.com": {
+      "title": "Retool | Build internal software remarkably fast",
+      "content": "Retool is a B2B SaaS developer platform enabling engineering and operations teams to connect any database or REST/GraphQL API and ship custom internal dashboards, admin panels, and automated workflows in minutes. Enterprise organizations rely on Retool cloud and self-hosted deployments across mission-critical operations.",
+      "chunks": [
+        "Retool is a B2B SaaS developer platform enabling engineering and operations teams to connect any database or REST/GraphQL API and ship custom internal dashboards, admin panels, and automated workflows in minutes. Enterprise organizations rely on Retool cloud and self-hosted deployments across mission-critical operations."
+      ],
+      "internal_links": ["https://retool.com/security"]
+    },
+    "https://retool.com/security": {
+      "title": "Retool Security & Enterprise Compliance",
+      "content": "Retool supports SAML SSO, granular RBAC permissions, audit logging, SOC 2 Type II compliance, and HIPAA readiness for regulated mid-market and enterprise customers.",
+      "chunks": [
+        "Retool supports SAML SSO, granular RBAC permissions, audit logging, SOC 2 Type II compliance, and HIPAA readiness for regulated mid-market and enterprise customers."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "Retool Developer Platform",
+      "url": "https://retool.com",
+      "snippet": "B2B SaaS low-code platform for building enterprise internal tools and APIs.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": ["https://retool.com/blocked"],
+  "unresolvable_urls": []
+}

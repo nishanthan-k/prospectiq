@@ -1,0 +1,23 @@
+{
+  "fixture_id": "hp_enterprise",
+  "pages": {
+    "https://hpe.example": {
+      "title": "HPE | Edge-to-Cloud Enterprise Infrastructure",
+      "content": "Hewlett Packard Enterprise (HPE) provides edge-to-cloud infrastructure, high-performance compute, hybrid cloud storage, and GreenLake as-a-service platforms for large global enterprises. HPE helps IT teams modernize data centers with SOC 2 certified multi-tenant cloud services, networking APIs, and enterprise security controls.",
+      "chunks": [
+        "Hewlett Packard Enterprise (HPE) provides edge-to-cloud infrastructure, high-performance compute, hybrid cloud storage, and GreenLake as-a-service platforms for large global enterprises. HPE helps IT teams modernize data centers with SOC 2 certified multi-tenant cloud services, networking APIs, and enterprise security controls."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "HPE Edge-to-Cloud Enterprise Solutions",
+      "url": "https://hpe.example",
+      "snippet": "Enterprise hybrid cloud infrastructure and GreenLake services by HPE.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": ["https://dead-dns.example"]
+}

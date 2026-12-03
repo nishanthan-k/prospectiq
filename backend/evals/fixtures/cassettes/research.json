@@ -1,0 +1,70 @@
+{
+  "res_001_stripe_b2b": [
+    {
+      "content": "{\"summary\": \"Stripe provides cloud payment infrastructure, recurring billing, and enterprise compliance APIs for B2B SaaS and global businesses.\", \"citations\": [{\"claim\": \"Stripe provides cloud payments infrastructure and APIs\", \"quote\": \"Stripe builds cloud payments infrastructure and developer APIs for modern internet businesses worldwide.\", \"source_url\": \"https://stripe.com\", \"relevance_score\": 0.96, \"criterion\": null}, {\"claim\": \"Stripe provides SOC 2 compliance and treasury APIs\", \"quote\": \"Stripe delivers SOC 2 Type II compliance, PCI Level 1 security, role-based access control, dedicated cloud SLA guarantees, and multi-entity treasury APIs\", \"source_url\": \"https://stripe.com/enterprise\", \"relevance_score\": 0.94, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 180,
+      "completion_tokens": 95
+    }
+  ],
+  "res_002_retool_devtools": [
+    {
+      "content": "{\"summary\": \"Retool is a B2B SaaS developer platform enabling engineering teams to ship internal dashboards and automated workflows with enterprise SSO and SOC 2 compliance.\", \"citations\": [{\"claim\": \"Retool connects databases and APIs for internal software\", \"quote\": \"Retool is a B2B SaaS developer platform enabling engineering and operations teams to connect any database or REST/GraphQL API and ship custom internal dashboards\", \"source_url\": \"https://retool.com\", \"relevance_score\": 0.95, \"criterion\": null}, {\"claim\": \"Retool provides enterprise SSO, RBAC, and SOC 2 compliance\", \"quote\": \"Retool supports SAML SSO, granular RBAC permissions, audit logging, SOC 2 Type II compliance, and HIPAA readiness\", \"source_url\": \"https://retool.com/security\", \"relevance_score\": 0.93, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 170,
+      "completion_tokens": 90
+    }
+  ],
+  "res_003_indie_saas_search_only": [
+    {
+      "content": "{\"summary\": \"MetricPulse offers lightweight SaaS uptime monitoring and REST API alerts to Slack for small software startups.\", \"citations\": [{\"claim\": \"MetricPulse is a lightweight SaaS monitoring API\", \"quote\": \"MetricPulse is a lightweight SaaS monitoring tool and REST API built for independent software developers and small startups.\", \"source_url\": \"https://metricpulse.dev\", \"relevance_score\": 0.92, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 120,
+      "completion_tokens": 60
+    }
+  ],
+  "res_004_acronym_3m": [
+    {
+      "content": "{\"summary\": \"3M is a diversified global industrial materials science company offering adhesives, filtration, and workplace safety solutions.\", \"citations\": [{\"claim\": \"3M delivers industrial safety and materials solutions\", \"quote\": \"3M is a diversified global industrial technology company delivering adhesives, abrasives, healthcare filtration, and workplace safety solutions\", \"source_url\": \"https://3m.example\", \"relevance_score\": 0.95, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 130,
+      "completion_tokens": 65
+    }
+  ],
+  "res_005_acronym_hp": [
+    {
+      "content": "{\"summary\": \"Hewlett Packard Enterprise (HPE) delivers edge-to-cloud compute, hybrid cloud storage, and GreenLake enterprise infrastructure services.\", \"citations\": [{\"claim\": \"HPE provides edge-to-cloud infrastructure and GreenLake platforms\", \"quote\": \"Hewlett Packard Enterprise (HPE) provides edge-to-cloud infrastructure, high-performance compute, hybrid cloud storage, and GreenLake as-a-service platforms\", \"source_url\": \"https://hpe.example\", \"relevance_score\": 0.95, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 135,
+      "completion_tokens": 70
+    }
+  ],
+  "res_006_domain_403_fallback": [
+    {
+      "content": "{\"summary\": \"Retool builds B2B SaaS low-code developer platforms for enterprise internal dashboards and API integrations.\", \"citations\": [{\"claim\": \"Retool builds enterprise internal dashboards and workflows\", \"quote\": \"Retool is a B2B SaaS developer platform enabling engineering and operations teams to connect any database or REST/GraphQL API\", \"source_url\": \"https://retool.com\", \"relevance_score\": 0.94, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 140,
+      "completion_tokens": 65
+    }
+  ],
+  "res_007_dns_fail_fallback": [
+    {
+      "content": "{\"summary\": \"HPE delivers hybrid cloud infrastructure and SOC 2 certified multi-tenant enterprise platforms.\", \"citations\": [{\"claim\": \"HPE modernizes enterprise data centers with GreenLake\", \"quote\": \"HPE helps IT teams modernize data centers with SOC 2 certified multi-tenant cloud services, networking APIs, and enterprise security controls.\", \"source_url\": \"https://hpe.example\", \"relevance_score\": 0.92, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 130,
+      "completion_tokens": 65
+    }
+  ],
+  "res_008_unicode_smart_quotes": [
+    {
+      "content": "{\"summary\": \"QuoteFlow automates B2B SaaS billing, contract approvals, and SOC 2 compliance workflows.\", \"citations\": [{\"claim\": \"QuoteFlow provides billing and SOC 2 compliance automation\", \"quote\": \"QuoteFlow's \\\"Zero-Touch\\\" billing engine-built for B2B SaaS teams-automates contract approvals, usage metering, and SOC 2 compliance workflows\", \"source_url\": \"https://quoteflow.io\", \"relevance_score\": 0.96, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 135,
+      "completion_tokens": 70
+    }
+  ],
+  "res_009_sparse_under_40_words": [],
+  "res_010_ssrf_loopback": [],
+  "res_011_ssrf_metadata": [],
+  "res_012_unrelated_entity_search": []
+}

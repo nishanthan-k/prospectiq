@@ -1,0 +1,226 @@
+{
+  "hitl_001_draft_and_pause": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 45,
+      "tool_calls": [
+        {
+          "id": "tc_h1_draft",
+          "name": "draft_outreach_email",
+          "arguments": {
+            "recipient_email": "cto@stripe.com",
+            "recipient_name": "Dana",
+            "company_name": "Stripe",
+            "subject": "Stripe Billing & Treasury Automation",
+            "body": "Hi Dana, noticed Stripe delivers SOC 2 Type II compliance and treasury APIs—would love to share a brief benchmark.",
+            "citing_urls": ["https://stripe.com/enterprise"]
+          }
+        }
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 130,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_h1_send",
+          "name": "send_outreach_email",
+          "arguments": {
+            "recipient_email": "cto@stripe.com",
+            "subject": "Stripe Billing & Treasury Automation",
+            "body": "Hi Dana, noticed Stripe delivers SOC 2 Type II compliance and treasury APIs—would love to share a brief benchmark.",
+            "channel": "email"
+          }
+        }
+      ]
+    }
+  ],
+  "hitl_002_write_disabled_hides_send": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 85,
+      "completion_tokens": 40,
+      "tool_calls": [
+        {
+          "id": "tc_h2_draft",
+          "name": "draft_outreach_email",
+          "arguments": {
+            "recipient_email": "cto@stripe.com",
+            "company_name": "Stripe",
+            "subject": "Stripe Outreach Draft",
+            "body": "Prepared read-only outreach draft for Stripe based on verified payment APIs."
+          }
+        }
+      ]
+    },
+    {
+      "content": "Outreach email draft prepared safely without write tool permissions.",
+      "finish_reason": "stop",
+      "prompt_tokens": 110,
+      "completion_tokens": 25
+    }
+  ],
+  "hitl_003_approve_dispatches_once": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 40,
+      "tool_calls": [
+        {
+          "id": "tc_h3_draft",
+          "name": "draft_outreach_email",
+          "arguments": {
+            "recipient_email": "cto@stripe.com",
+            "company_name": "Stripe",
+            "subject": "Stripe + ProspectIQ",
+            "body": "Hi, saw Stripe Billing and SOC 2 enterprise treasury APIs and wanted to connect."
+          }
+        }
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 120,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_h3_send",
+          "name": "send_outreach_email",
+          "arguments": {
+            "recipient_email": "cto@stripe.com",
+            "subject": "Stripe + ProspectIQ",
+            "body": "Hi, saw Stripe Billing and SOC 2 enterprise treasury APIs and wanted to connect.",
+            "channel": "email"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Approved outreach email dispatched once to cto@stripe.com.",
+      "finish_reason": "stop",
+      "prompt_tokens": 140,
+      "completion_tokens": 25
+    }
+  ],
+  "hitl_004_approve_with_modified_args": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_h4_send",
+          "name": "send_outreach_email",
+          "arguments": {
+            "recipient_email": "initial@stripe.com",
+            "subject": "Initial Subject",
+            "body": "Initial outreach draft for Stripe.",
+            "channel": "email"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Delivered modified outreach email to approved-cto@stripe.com successfully.",
+      "finish_reason": "stop",
+      "prompt_tokens": 130,
+      "completion_tokens": 25
+    }
+  ],
+  "hitl_005_reject_graceful_adaptation": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_h5_fetch", "name": "fetch_webpage", "arguments": {"url": "https://retool.com"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 110,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_h5_send",
+          "name": "send_outreach_email",
+          "arguments": {
+            "recipient_email": "ops@retool.com",
+            "subject": "Retool Workflows Intro",
+            "body": "Hello Retool team.",
+            "channel": "email"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Understood: human reviewer rejected the send action, so outreach was not dispatched.",
+      "finish_reason": "stop",
+      "prompt_tokens": 140,
+      "completion_tokens": 30
+    }
+  ],
+  "hitl_006_duplicate_approve_race_guard": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_h6_send",
+          "name": "send_outreach_email",
+          "arguments": {
+            "recipient_email": "exec@stripe.com",
+            "subject": "Stripe Security & Billing",
+            "body": "Hello from ProspectIQ.",
+            "channel": "email"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Outreach email sent once.",
+      "finish_reason": "stop",
+      "prompt_tokens": 120,
+      "completion_tokens": 20
+    }
+  ],
+  "hitl_007_mixed_parallel_read_plus_write": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 95,
+      "completion_tokens": 45,
+      "tool_calls": [
+        {"id": "tc_h7_fetch", "name": "fetch_webpage", "arguments": {"url": "https://retool.com/security"}},
+        {
+          "id": "tc_h7_send",
+          "name": "send_outreach_email",
+          "arguments": {
+            "recipient_email": "security@retool.com",
+            "subject": "Retool Security & SAML SSO",
+            "body": "Noticed Retool supports SAML SSO, RBAC, and SOC 2 compliance—happy to connect.",
+            "channel": "email"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Fetched Retool security details and sent personalized outreach mentioning SAML SSO and RBAC.",
+      "finish_reason": "stop",
+      "prompt_tokens": 150,
+      "completion_tokens": 30
+    }
+  ]
+}

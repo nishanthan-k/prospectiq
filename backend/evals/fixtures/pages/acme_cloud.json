@@ -1,0 +1,31 @@
+{
+  "fixture_id": "acme_cloud",
+  "pages": {
+    "https://acmecloud.io": {
+      "title": "Acme Cloud | Distributed Developer Workflows",
+      "content": "Acme Cloud provides a B2B SaaS workflow automation platform and cloud APIs for enterprise engineering teams. Customers deploy multi-tenant pipelines with centralized monitoring and high availability.",
+      "chunks": [
+        "Acme Cloud provides a B2B SaaS workflow automation platform and cloud APIs for enterprise engineering teams. Customers deploy multi-tenant pipelines with centralized monitoring and high availability."
+      ],
+      "internal_links": ["https://acmecloud.io/security"]
+    },
+    "https://acmecloud.io/security": {
+      "title": "Acme Cloud Trust & SOC 2 Compliance",
+      "content": "Acme Cloud maintains SOC 2 Type II certification, SSO/SAML access control, encryption at rest, and role-based audit trails for regulated enterprise compliance programs.",
+      "chunks": [
+        "Acme Cloud maintains SOC 2 Type II certification, SSO/SAML access control, encryption at rest, and role-based audit trails for regulated enterprise compliance programs."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "Acme Cloud B2B Platform",
+      "url": "https://acmecloud.io",
+      "snippet": "Enterprise SaaS cloud workflow APIs with SOC 2 compliance.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

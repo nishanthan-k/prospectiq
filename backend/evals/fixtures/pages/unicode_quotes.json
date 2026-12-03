@@ -1,0 +1,16 @@
+{
+  "fixture_id": "unicode_quotes",
+  "pages": {
+    "https://quoteflow.io": {
+      "title": "QuoteFlow | Enterprise Revenue Automation",
+      "content": "QuoteFlow\u2019s \u201cZero\u2011Touch\u201d billing engine\u2014built for B2B\u00a0SaaS teams\u2014automates contract approvals, usage metering, and SOC 2 compliance workflows for mid-market finance organizations worldwide. Developers integrate QuoteFlow APIs in days with automated ERP reconciliation.",
+      "chunks": [
+        "QuoteFlow\u2019s \u201cZero\u2011Touch\u201d billing engine\u2014built for B2B\u00a0SaaS teams\u2014automates contract approvals, usage metering, and SOC 2 compliance workflows for mid-market finance organizations worldwide. Developers integrate QuoteFlow APIs in days with automated ERP reconciliation."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

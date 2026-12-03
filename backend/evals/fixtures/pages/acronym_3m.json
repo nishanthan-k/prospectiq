@@ -1,0 +1,29 @@
+{
+  "fixture_id": "acronym_3m",
+  "pages": {
+    "https://3m.example": {
+      "title": "3M | Global Science, Industrial & Safety Materials",
+      "content": "3M is a diversified global industrial technology company delivering adhesives, abrasives, healthcare filtration, and workplace safety solutions across manufacturing and enterprise sectors. With over sixty thousand products worldwide, 3M applies materials science to supply chains, electronics manufacturing, and commercial infrastructure.",
+      "chunks": [
+        "3M is a diversified global industrial technology company delivering adhesives, abrasives, healthcare filtration, and workplace safety solutions across manufacturing and enterprise sectors. With over sixty thousand products worldwide, 3M applies materials science to supply chains, electronics manufacturing, and commercial infrastructure."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "Unrelated Vitamin Store",
+      "url": "https://vitaminstore.example",
+      "snippet": "Save 3m or 3 months on wellness pills today.",
+      "source": "bing"
+    },
+    {
+      "title": "3M Industrial Science & Safety Offerings",
+      "url": "https://3m.example",
+      "snippet": "Official 3M products across industrial adhesives, electronics, and safety manufacturing.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

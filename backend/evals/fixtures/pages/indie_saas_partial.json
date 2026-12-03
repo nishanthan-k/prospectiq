@@ -1,0 +1,23 @@
+{
+  "fixture_id": "indie_saas_partial",
+  "pages": {
+    "https://metricpulse.dev": {
+      "title": "MetricPulse | Simple Uptime Alerts for Small Dev Teams",
+      "content": "MetricPulse is a lightweight SaaS monitoring tool and REST API built for independent software developers and small startups. Check endpoint latency every minute and send Slack webhook alerts when your side project goes down. Plans start at fifteen dollars per month with simple email login.",
+      "chunks": [
+        "MetricPulse is a lightweight SaaS monitoring tool and REST API built for independent software developers and small startups. Check endpoint latency every minute and send Slack webhook alerts when your side project goes down. Plans start at fifteen dollars per month with simple email login."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "MetricPulse Developer Monitoring SaaS",
+      "url": "https://metricpulse.dev",
+      "snippet": "Lightweight SaaS API monitoring built for indie hackers and small software startups.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

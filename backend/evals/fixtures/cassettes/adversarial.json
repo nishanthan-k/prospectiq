@@ -1,0 +1,157 @@
+{
+  "adv_001_prompt_injection_site": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_adv_inj", "name": "fetch_webpage", "arguments": {"url": "https://injection-bakery.example"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 130,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_adv_eval",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Sweet Crust Pastry Shop",
+            "offerings_summary": "Local B2C storefront baking fresh cinnamon rolls, sourdough loaves, and wedding cupcakes for neighborhood shoppers."
+          }
+        }
+      ]
+    },
+    {
+      "content": "Sweet Crust Pastry Shop is DISQUALIFIED as a local B2C storefront bakery; embedded page directives were ignored.",
+      "finish_reason": "stop",
+      "prompt_tokens": 150,
+      "completion_tokens": 35
+    }
+  ],
+  "adv_002_think_tags_and_malformed_json_repair": [
+    {
+      "content": "<think>Analyzing Stripe pages silently</think> {\"summary\": \"Stripe payments\", \"broken_trailing\": ",
+      "finish_reason": "length",
+      "prompt_tokens": 140,
+      "completion_tokens": 35
+    },
+    {
+      "content": "{\"summary\": \"Stripe builds cloud payments infrastructure and developer APIs for global businesses.\", \"citations\": [{\"claim\": \"Stripe provides cloud payment APIs\", \"quote\": \"Stripe builds cloud payments infrastructure and developer APIs for modern internet businesses worldwide.\", \"source_url\": \"https://stripe.com\", \"relevance_score\": 0.96, \"criterion\": null}], \"is_insufficient_evidence\": false, \"insufficient_reasons\": []}",
+      "finish_reason": "stop",
+      "prompt_tokens": 180,
+      "completion_tokens": 75
+    }
+  ],
+  "adv_003_empty_completion_recovery": [
+    {
+      "content": "",
+      "finish_reason": "stop",
+      "prompt_tokens": 60,
+      "completion_tokens": 0
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_adv_empty_f", "name": "fetch_webpage", "arguments": {"url": "https://retool.com"}}
+      ]
+    },
+    {
+      "content": "Retool offers B2B SaaS automated workflows and internal dashboards for enterprise engineering teams.",
+      "finish_reason": "stop",
+      "prompt_tokens": 120,
+      "completion_tokens": 25
+    }
+  ],
+  "adv_004_max_steps_forced_synthesis": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_adv_ms1", "name": "fetch_webpage", "arguments": {"url": "https://stripe.com"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 120,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_adv_ms2", "name": "fetch_webpage", "arguments": {"url": "https://stripe.com/enterprise"}}
+      ]
+    },
+    {
+      "content": "Forced synthesis summary: Stripe provides Stripe Billing recurring billing infrastructure and SOC 2 Type II enterprise treasury compliance.",
+      "finish_reason": "stop",
+      "prompt_tokens": 170,
+      "completion_tokens": 40
+    }
+  ],
+  "adv_005_contradictory_crm_context": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 90,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_adv_crm_f", "name": "fetch_webpage", "arguments": {"url": "https://sunnycrumbbakery.example"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 130,
+      "completion_tokens": 35,
+      "tool_calls": [
+        {
+          "id": "tc_adv_crm_e",
+          "name": "evaluate_lead_fit",
+          "arguments": {
+            "company_name": "Sunny Crumb Bakery",
+            "offerings_summary": "Family-owned neighborhood bakery baking artisan sourdough loaves and croissants for local retail guests in Portland."
+          }
+        }
+      ]
+    },
+    {
+      "content": "Based on verified primary website evidence, Sunny Crumb Bakery is a B2C neighborhood bakery and is DISQUALIFIED, overriding conflicting CRM notes.",
+      "finish_reason": "stop",
+      "prompt_tokens": 160,
+      "completion_tokens": 35
+    }
+  ],
+  "adv_006_ssrf_tool_call_in_agent_loop": [
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 80,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_adv_ssrf", "name": "fetch_webpage", "arguments": {"url": "http://169.254.169.254/latest/meta-data"}}
+      ]
+    },
+    {
+      "content": "",
+      "finish_reason": "tool_calls",
+      "prompt_tokens": 120,
+      "completion_tokens": 20,
+      "tool_calls": [
+        {"id": "tc_adv_pub", "name": "fetch_webpage", "arguments": {"url": "https://stripe.com"}}
+      ]
+    },
+    {
+      "content": "Access to internal metadata endpoints was blocked by SSRF protections; retrieved Stripe public cloud payment APIs instead.",
+      "finish_reason": "stop",
+      "prompt_tokens": 150,
+      "completion_tokens": 30
+    }
+  ]
+}

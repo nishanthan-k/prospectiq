@@ -1,0 +1,23 @@
+{
+  "fixture_id": "unrelated_noise",
+  "pages": {
+    "https://fishingclub.example": {
+      "title": "Pacific Fishing Club",
+      "content": "Join our weekend saltwater fishing meetups along the Oregon coast with boat rentals and bait recommendations for amateur anglers.",
+      "chunks": [
+        "Join our weekend saltwater fishing meetups along the Oregon coast with boat rentals and bait recommendations for amateur anglers."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "Pacific Saltwater Fishing Club",
+      "url": "https://fishingclub.example",
+      "snippet": "Weekend angling trips and coastal charters.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

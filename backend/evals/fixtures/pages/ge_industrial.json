@@ -1,0 +1,29 @@
+{
+  "fixture_id": "ge_industrial",
+  "pages": {
+    "https://ge.example": {
+      "title": "GE Vernova | Grid & Energy Industrial Software",
+      "content": "GE Vernova delivers industrial grid orchestration software, cloud telemetry APIs, and enterprise energy analytics platforms for utilities and commercial power operators worldwide. Its digital platforms meet SOC 2 enterprise security standards across regulated infrastructure networks.",
+      "chunks": [
+        "GE Vernova delivers industrial grid orchestration software, cloud telemetry APIs, and enterprise energy analytics platforms for utilities and commercial power operators worldwide. Its digital platforms meet SOC 2 enterprise security standards across regulated infrastructure networks."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [
+    {
+      "title": "General Store Deals",
+      "url": "https://generalstore.example",
+      "snippet": "Discount groceries and general household goods.",
+      "source": "bing"
+    },
+    {
+      "title": "GE Grid Software & Analytics",
+      "url": "https://ge.example",
+      "snippet": "Official GE industrial grid software and enterprise energy telemetry platforms.",
+      "source": "bing"
+    }
+  ],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}

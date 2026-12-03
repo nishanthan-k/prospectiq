@@ -1,0 +1,16 @@
+{
+  "fixture_id": "parked_domain",
+  "pages": {
+    "https://parked-domain.example": {
+      "title": "Domain For Sale",
+      "content": "This domain name may be for sale. Contact broker for inquiries.",
+      "chunks": [
+        "This domain name may be for sale. Contact broker for inquiries."
+      ],
+      "internal_links": []
+    }
+  },
+  "search_results": [],
+  "failing_urls": [],
+  "unresolvable_urls": []
+}
