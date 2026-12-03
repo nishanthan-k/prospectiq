@@ -21,6 +21,7 @@ from app.agent.tools.definitions import DEFAULT_PLATFORM_ICP_CRITERIA
 from app.core.json_utils import _safe_parse_json
 from app.core.logger import log
 from app.db.repositories import SessionRepository
+from app.observability import emit_score, seed_trace_id
 from app.research.evidence import _verify_and_clean_citations
 from app.research.models import EvidenceCitation
 from app.research.ranker import RankedChunk
@@ -296,6 +297,30 @@ def _extract_investigate_profile(final_answer: str, company_name: str) -> dict[s
     }
 
 
+def _emit_agent_run_scores(
+    *,
+    trace_id: Optional[str],
+    result: AgentRunResult,
+    citations: list[EvidenceCitation],
+    verdict: Optional[QualificationVerdict] = None,
+) -> None:
+    """Emit standard online telemetry scores after an agent execution or resume turn."""
+    total_calls = len(result.tool_calls)
+    error_calls = sum(1 for tc in result.tool_calls if tc.is_error)
+    err_rate = error_calls / max(1, total_calls) if total_calls > 0 else 0.0
+    emit_score(
+        "task_completed",
+        result.status == "COMPLETED",
+        trace_id=trace_id,
+        data_type="BOOLEAN",
+    )
+    emit_score("steps_taken", float(result.steps_taken), trace_id=trace_id)
+    emit_score("tool_error_rate", round(err_rate, 4), trace_id=trace_id)
+    emit_score("citation_count", float(len(citations)), trace_id=trace_id)
+    if verdict is not None:
+        emit_score("qualification_fit_score", float(verdict.fit_score), trace_id=trace_id)
+
+
 async def investigate_company(
     request: AgentInvestigateRequest, db: Optional[AsyncSession] = None
 ) -> AgentInvestigateResponse:
@@ -330,6 +355,12 @@ async def investigate_company(
     citations = _extract_citations(result.final_answer, result.tool_calls)
     profile = _extract_investigate_profile(result.final_answer, request.company_name)
     total_latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+
+    _emit_agent_run_scores(
+        trace_id=seed_trace_id(result.task_id or request_id),
+        result=result,
+        citations=citations,
+    )
 
     return AgentInvestigateResponse(
         request_id=request_id,
@@ -405,6 +436,13 @@ async def qualify_company(
 
     total_latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
+    _emit_agent_run_scores(
+        trace_id=seed_trace_id(result.task_id or request_id),
+        result=result,
+        citations=citations,
+        verdict=verdict,
+    )
+
     return AgentQualifyResponse(
         request_id=request_id,
         company_name=request.company_name,
@@ -456,6 +494,14 @@ async def finalize_agent_run_response(
             is_verified=False,
         )
         await db.commit()
+
+    if result.status != "WAITING_FOR_APPROVAL":
+        _emit_agent_run_scores(
+            trace_id=seed_trace_id(result.task_id or request_id),
+            result=result,
+            citations=citations,
+            verdict=qualification,
+        )
 
     return AgentRunResponse(
         request_id=request_id,

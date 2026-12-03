@@ -21,6 +21,7 @@ from app.db import (
     ToolExecution,
     get_session_factory,
 )
+from app.observability import bind_trace_attributes, emit_score, observe_span, seed_trace_id
 
 
 class WorkflowNotFoundError(Exception):
@@ -134,76 +135,98 @@ async def _dispatch_approved_send_email(
     Execute send_outreach_email protected by the OutreachDispatch unique-key lock.
     Returns `(halted_for_reconcile, payload, error_message)`.
     """
-    dispatch, state = await t_repo.acquire_outreach_dispatch(
-        task_id=task.id,
-        tool_execution_id=exec_row.id,
-        idempotency_key=exec_row.idempotency_key,
-        recipient_email=clean_args["recipient_email"],
-        subject=clean_args["subject"],
-        body=clean_args["body"],
-        channel=clean_args.get("channel", "email"),
-    )
-    if state == "ALREADY_SENT":
-        payload = {
-            "status": "sent",
-            "provider_message_id": dispatch.provider_message_id,
-            "recipient_email": dispatch.recipient_email,
-            "subject": dispatch.subject,
-            "channel": dispatch.channel,
-            "sent_at": dispatch.sent_at.isoformat() if dispatch.sent_at else None,
-            "deduplicated": True,
-        }
-        await t_repo.complete_tool_execution(exec_row.id, payload, latency_ms=0.0)
-        return False, payload, None
-
-    if state == "IN_FLIGHT_UNKNOWN":
-        err = "OutreachDispatch is already in SENDING state from an earlier crash; requires reconciliation."
-        await t_repo.fail_tool_execution(exec_row.id, err, latency_ms=0.0, status="UNKNOWN")
-        return True, {"error": err}, err
-
-    # Commit SENDING lock prior to external transport
-    await db.commit()
-
-    t0 = time.perf_counter()
-    try:
-        out = await reg.execute_tool(
-            name=exec_row.tool_name,
-            args=clean_args,
-            authorized_permission_level=ToolPermissionLevel.WRITE_ACTION,
-            is_approved=True,
+    async with observe_span(
+        "outreach.dispatch",
+        input={
+            "recipient_email": clean_args.get("recipient_email"),
+            "subject": clean_args.get("subject"),
+        },
+        metadata={
+            "task_id": task.id,
+            "tool_execution_id": exec_row.id,
+            "channel": clean_args.get("channel", "email"),
+        },
+    ) as disp_span:
+        dispatch, state = await t_repo.acquire_outreach_dispatch(
+            task_id=task.id,
+            tool_execution_id=exec_row.id,
+            idempotency_key=exec_row.idempotency_key,
+            recipient_email=clean_args["recipient_email"],
+            subject=clean_args["subject"],
+            body=clean_args["body"],
+            channel=clean_args.get("channel", "email"),
         )
-    except BaseException as exc:
-        dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        await t_repo.fail_tool_execution(
-            exec_row.id, error_message=str(exc), latency_ms=dur_ms, status="UNKNOWN"
-        )
-        await t_repo.mark_waiting_for_approval(
-            task.id,
-            steps_taken=task.steps_taken,
-            total_tokens=task.total_tokens,
-            latency_ms=task.latency_ms,
-            reason="External outreach send interrupted; requires reconciliation.",
-        )
+        if state == "ALREADY_SENT":
+            payload = {
+                "status": "sent",
+                "provider_message_id": dispatch.provider_message_id,
+                "recipient_email": dispatch.recipient_email,
+                "subject": dispatch.subject,
+                "channel": dispatch.channel,
+                "sent_at": dispatch.sent_at.isoformat() if dispatch.sent_at else None,
+                "deduplicated": True,
+            }
+            await t_repo.complete_tool_execution(exec_row.id, payload, latency_ms=0.0)
+            disp_span.update(output={"deduplicated": True, "status": "ALREADY_SENT"})
+            return False, payload, None
+
+        if state == "IN_FLIGHT_UNKNOWN":
+            err = "OutreachDispatch is already in SENDING state from an earlier crash; requires reconciliation."
+            await t_repo.fail_tool_execution(exec_row.id, err, latency_ms=0.0, status="UNKNOWN")
+            disp_span.update(output={"status": "IN_FLIGHT_UNKNOWN"})
+            return True, {"error": err}, err
+
+        # Commit SENDING lock prior to external transport
         await db.commit()
-        raise
 
-    dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    if out.success:
-        payload = dict(out.data or {})
-        sent_at_raw = payload.get("sent_at")
-        sent_dt = datetime.fromisoformat(sent_at_raw) if isinstance(sent_at_raw, str) else None
-        await t_repo.complete_outreach_dispatch(
-            dispatch.id,
-            provider_message_id=str(payload.get("provider_message_id") or f"msg_{exec_row.id}"),
-            sent_at=sent_dt,
-        )
-        await t_repo.complete_tool_execution(exec_row.id, payload, latency_ms=dur_ms)
-        return False, payload, None
+        t0 = time.perf_counter()
+        try:
+            out = await reg.execute_tool(
+                name=exec_row.tool_name,
+                args=clean_args,
+                authorized_permission_level=ToolPermissionLevel.WRITE_ACTION,
+                is_approved=True,
+            )
+        except BaseException as exc:
+            dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            await t_repo.fail_tool_execution(
+                exec_row.id, error_message=str(exc), latency_ms=dur_ms, status="UNKNOWN"
+            )
+            await t_repo.mark_waiting_for_approval(
+                task.id,
+                steps_taken=task.steps_taken,
+                total_tokens=task.total_tokens,
+                latency_ms=task.latency_ms,
+                reason="External outreach send interrupted; requires reconciliation.",
+            )
+            await db.commit()
+            raise
 
-    err_msg = out.error or "Outreach dispatch failed"
-    await t_repo.fail_outreach_dispatch(dispatch.id, err_msg)
-    await t_repo.fail_tool_execution(exec_row.id, err_msg, latency_ms=dur_ms, status="FAILED")
-    return False, {"error": err_msg}, err_msg
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if out.success:
+            payload = dict(out.data or {})
+            sent_at_raw = payload.get("sent_at")
+            sent_dt = datetime.fromisoformat(sent_at_raw) if isinstance(sent_at_raw, str) else None
+            await t_repo.complete_outreach_dispatch(
+                dispatch.id,
+                provider_message_id=str(payload.get("provider_message_id") or f"msg_{exec_row.id}"),
+                sent_at=sent_dt,
+            )
+            await t_repo.complete_tool_execution(exec_row.id, payload, latency_ms=dur_ms)
+            disp_span.update(
+                output={
+                    "deduplicated": False,
+                    "simulated": payload.get("simulated"),
+                    "status": "SENT",
+                }
+            )
+            return False, payload, None
+
+        err_msg = out.error or "Outreach dispatch failed"
+        await t_repo.fail_outreach_dispatch(dispatch.id, err_msg)
+        await t_repo.fail_tool_execution(exec_row.id, err_msg, latency_ms=dur_ms, status="FAILED")
+        disp_span.update(level="ERROR", status_message=err_msg)
+        return False, {"error": err_msg}, err_msg
 
 
 async def approve_tool_execution(
@@ -226,6 +249,7 @@ async def approve_tool_execution(
     effective_worker = worker_id or f"worker-{os.getpid()}"
     reg = registry or get_default_registry()
     t_repo = TaskRepository(db)
+    trace_id = seed_trace_id(task_id)
 
     # 1. Pre-claim schema validation of modified_arguments (422 before mutating state)
     preview_exec = await t_repo.get_tool_execution(tool_execution_id)
@@ -252,109 +276,130 @@ async def approve_tool_execution(
         db, task_id, tool_execution_id, effective_worker
     )
 
-    await t_repo.record_approval_decision(
-        exec_row.id,
-        decision="APPROVED",
-        reviewer=reviewer,
-        reason=reason,
-        reviewed_arguments=clean_args if modified_arguments is not None else None,
-    )
-    await db.commit()
-
-    # 3. Execute approved tool (OutreachDispatch protected for send_outreach_email)
-    if exec_row.tool_name == "send_outreach_email":
-        halted, tool_payload, _ = await _dispatch_approved_send_email(
-            db=db,
-            t_repo=t_repo,
-            task=task,
-            exec_row=exec_row,
-            clean_args=clean_args,
-            reg=reg,
-        )
-        if halted:
-            await t_repo.mark_waiting_for_approval(
-                task.id,
-                steps_taken=task.steps_taken,
-                total_tokens=task.total_tokens,
-                latency_ms=task.latency_ms,
-                reason="OutreachDispatch is in SENDING state; requires reconciliation.",
+    with bind_trace_attributes(session_id=task.session_id, tags=["workflow", "approve"]):
+        async with observe_span(
+            "workflow.approve",
+            trace_id=trace_id,
+            input={
+                "task_id": task_id,
+                "tool_execution_id": tool_execution_id,
+                "reviewer": reviewer,
+                "modified": modified_arguments is not None,
+            },
+            metadata={"request_id": req_id, "tool_name": exec_row.tool_name},
+        ) as wf_span:
+            await t_repo.record_approval_decision(
+                exec_row.id,
+                decision="APPROVED",
+                reviewer=reviewer,
+                reason=reason,
+                reviewed_arguments=clean_args if modified_arguments is not None else None,
             )
             await db.commit()
-            return await _build_paused_response(
-                db=db,
-                task=task,
+            emit_score("hitl_decision", "APPROVED", trace_id=trace_id, data_type="CATEGORICAL")
+
+            # 3. Execute approved tool (OutreachDispatch protected for send_outreach_email)
+            if exec_row.tool_name == "send_outreach_email":
+                halted, tool_payload, _ = await _dispatch_approved_send_email(
+                    db=db,
+                    t_repo=t_repo,
+                    task=task,
+                    exec_row=exec_row,
+                    clean_args=clean_args,
+                    reg=reg,
+                )
+                if halted:
+                    await t_repo.mark_waiting_for_approval(
+                        task.id,
+                        steps_taken=task.steps_taken,
+                        total_tokens=task.total_tokens,
+                        latency_ms=task.latency_ms,
+                        reason="OutreachDispatch is in SENDING state; requires reconciliation.",
+                    )
+                    await db.commit()
+                    return await _build_paused_response(
+                        db=db,
+                        task=task,
+                        request_id=req_id,
+                        message="Non-idempotent send is in SENDING/UNKNOWN state and requires reconciliation.",
+                        pending_rows=[exec_row],
+                        company_name=company_name,
+                    )
+            else:
+                t0 = time.perf_counter()
+                out = await reg.execute_tool(
+                    name=exec_row.tool_name,
+                    args=clean_args,
+                    authorized_permission_level=ToolPermissionLevel.WRITE_ACTION,
+                    is_approved=True,
+                )
+                dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                if out.success:
+                    tool_payload = out.data if isinstance(out.data, dict) else {"result": out.data}
+                    await t_repo.complete_tool_execution(
+                        exec_row.id, tool_payload, latency_ms=dur_ms
+                    )
+                else:
+                    tool_payload = {"error": out.error}
+                    await t_repo.fail_tool_execution(
+                        exec_row.id, out.error or "Tool failed", latency_ms=dur_ms, status="FAILED"
+                    )
+
+            # 4. Append tool message to TaskStep & COMMIT BEFORE calling resume()
+            if exec_row.step_id is not None:
+                await t_repo.append_step_tool_message(
+                    exec_row.step_id,
+                    {
+                        "role": "tool",
+                        "tool_call_id": exec_row.tool_call_id,
+                        "name": exec_row.tool_name,
+                        "content": json.dumps(tool_payload),
+                    },
+                )
+            await db.commit()
+
+            # 5. Stay paused if sibling pending approvals remain on this step
+            remaining_pending = await t_repo.get_pending_tool_executions(
+                task.id, step_id=exec_row.step_id
+            )
+            if remaining_pending:
+                pause_msg = "Workflow paused awaiting remaining human approval(s)."
+                await t_repo.mark_waiting_for_approval(
+                    task.id,
+                    steps_taken=task.steps_taken,
+                    total_tokens=task.total_tokens,
+                    latency_ms=task.latency_ms,
+                    reason=pause_msg,
+                )
+                await db.commit()
+                wf_span.update(
+                    output={"status": "WAITING_FOR_APPROVAL", "remaining": len(remaining_pending)}
+                )
+                return await _build_paused_response(
+                    db=db,
+                    task=task,
+                    request_id=req_id,
+                    message=pause_msg,
+                    pending_rows=remaining_pending,
+                    company_name=company_name,
+                )
+
+            # 6. All approvals resolved -> resume AgentRunner loop
+            t_resume = time.perf_counter()
+            active_runner = runner or AgentRunner(registry=reg)
+            resumed = await active_runner.resume(
+                task_id=task.id, db=db, worker_id=effective_worker, request_id=req_id
+            )
+            wall_ms = round(task.latency_ms + (time.perf_counter() - t_resume) * 1000.0, 2)
+            wf_span.update(output={"status": resumed.status, "steps_taken": resumed.steps_taken})
+            return await finalize_agent_run_response(
                 request_id=req_id,
-                message="Non-idempotent send is in SENDING/UNKNOWN state and requires reconciliation.",
-                pending_rows=[exec_row],
+                goal=task.goal,
+                result=resumed,
+                total_latency_ms=wall_ms,
                 company_name=company_name,
+                db=db,
             )
-    else:
-        t0 = time.perf_counter()
-        out = await reg.execute_tool(
-            name=exec_row.tool_name,
-            args=clean_args,
-            authorized_permission_level=ToolPermissionLevel.WRITE_ACTION,
-            is_approved=True,
-        )
-        dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        if out.success:
-            tool_payload = out.data if isinstance(out.data, dict) else {"result": out.data}
-            await t_repo.complete_tool_execution(exec_row.id, tool_payload, latency_ms=dur_ms)
-        else:
-            tool_payload = {"error": out.error}
-            await t_repo.fail_tool_execution(
-                exec_row.id, out.error or "Tool failed", latency_ms=dur_ms, status="FAILED"
-            )
-
-    # 4. Append tool message to TaskStep & COMMIT BEFORE calling resume()
-    if exec_row.step_id is not None:
-        await t_repo.append_step_tool_message(
-            exec_row.step_id,
-            {
-                "role": "tool",
-                "tool_call_id": exec_row.tool_call_id,
-                "name": exec_row.tool_name,
-                "content": json.dumps(tool_payload),
-            },
-        )
-    await db.commit()
-
-    # 5. Stay paused if sibling pending approvals remain on this step
-    remaining_pending = await t_repo.get_pending_tool_executions(task.id, step_id=exec_row.step_id)
-    if remaining_pending:
-        pause_msg = "Workflow paused awaiting remaining human approval(s)."
-        await t_repo.mark_waiting_for_approval(
-            task.id,
-            steps_taken=task.steps_taken,
-            total_tokens=task.total_tokens,
-            latency_ms=task.latency_ms,
-            reason=pause_msg,
-        )
-        await db.commit()
-        return await _build_paused_response(
-            db=db,
-            task=task,
-            request_id=req_id,
-            message=pause_msg,
-            pending_rows=remaining_pending,
-            company_name=company_name,
-        )
-
-    # 6. All approvals resolved -> resume AgentRunner loop
-    t_resume = time.perf_counter()
-    active_runner = runner or AgentRunner(registry=reg)
-    resumed = await active_runner.resume(
-        task_id=task.id, db=db, worker_id=effective_worker, request_id=req_id
-    )
-    wall_ms = round(task.latency_ms + (time.perf_counter() - t_resume) * 1000.0, 2)
-    return await finalize_agent_run_response(
-        request_id=req_id,
-        goal=task.goal,
-        result=resumed,
-        total_latency_ms=wall_ms,
-        company_name=company_name,
-        db=db,
-    )
 
 
 async def reject_tool_execution(
@@ -376,62 +421,91 @@ async def reject_tool_execution(
     effective_worker = worker_id or f"worker-{os.getpid()}"
     reg = registry or get_default_registry()
     t_repo = TaskRepository(db)
+    trace_id = seed_trace_id(task_id)
 
     task, exec_row, company_name = await _claim_for_approval_decision(
         db, task_id, tool_execution_id, effective_worker
     )
 
-    await t_repo.record_approval_decision(
-        exec_row.id, decision="REJECTED", reviewer=reviewer, reason=reason
-    )
-    if exec_row.step_id is not None:
-        await t_repo.append_step_tool_message(
-            exec_row.step_id,
-            {
-                "role": "tool",
-                "tool_call_id": exec_row.tool_call_id,
-                "name": exec_row.tool_name,
-                "content": json.dumps(
-                    {"status": "rejected", "error": f"Human reviewer rejected action: {reason}"}
-                ),
+    with bind_trace_attributes(session_id=task.session_id, tags=["workflow", "reject"]):
+        async with observe_span(
+            "workflow.reject",
+            trace_id=trace_id,
+            input={
+                "task_id": task_id,
+                "tool_execution_id": tool_execution_id,
+                "reviewer": reviewer,
+                "reason": reason,
             },
-        )
-    await db.commit()
+            metadata={"request_id": req_id, "tool_name": exec_row.tool_name},
+        ) as wf_span:
+            await t_repo.record_approval_decision(
+                exec_row.id, decision="REJECTED", reviewer=reviewer, reason=reason
+            )
+            if exec_row.step_id is not None:
+                await t_repo.append_step_tool_message(
+                    exec_row.step_id,
+                    {
+                        "role": "tool",
+                        "tool_call_id": exec_row.tool_call_id,
+                        "name": exec_row.tool_name,
+                        "content": json.dumps(
+                            {
+                                "status": "rejected",
+                                "error": f"Human reviewer rejected action: {reason}",
+                            }
+                        ),
+                    },
+                )
+            await db.commit()
+            emit_score(
+                "hitl_decision",
+                "REJECTED",
+                trace_id=trace_id,
+                data_type="CATEGORICAL",
+                comment=reason,
+            )
 
-    remaining_pending = await t_repo.get_pending_tool_executions(task.id, step_id=exec_row.step_id)
-    if remaining_pending:
-        pause_msg = "Workflow paused awaiting remaining human approval(s)."
-        await t_repo.mark_waiting_for_approval(
-            task.id,
-            steps_taken=task.steps_taken,
-            total_tokens=task.total_tokens,
-            latency_ms=task.latency_ms,
-            reason=pause_msg,
-        )
-        await db.commit()
-        return await _build_paused_response(
-            db=db,
-            task=task,
-            request_id=req_id,
-            message=pause_msg,
-            pending_rows=remaining_pending,
-            company_name=company_name,
-        )
+            remaining_pending = await t_repo.get_pending_tool_executions(
+                task.id, step_id=exec_row.step_id
+            )
+            if remaining_pending:
+                pause_msg = "Workflow paused awaiting remaining human approval(s)."
+                await t_repo.mark_waiting_for_approval(
+                    task.id,
+                    steps_taken=task.steps_taken,
+                    total_tokens=task.total_tokens,
+                    latency_ms=task.latency_ms,
+                    reason=pause_msg,
+                )
+                await db.commit()
+                wf_span.update(
+                    output={"status": "WAITING_FOR_APPROVAL", "remaining": len(remaining_pending)}
+                )
+                return await _build_paused_response(
+                    db=db,
+                    task=task,
+                    request_id=req_id,
+                    message=pause_msg,
+                    pending_rows=remaining_pending,
+                    company_name=company_name,
+                )
 
-    t_resume = time.perf_counter()
-    active_runner = runner or AgentRunner(registry=reg)
-    resumed = await active_runner.resume(
-        task_id=task.id, db=db, worker_id=effective_worker, request_id=req_id
-    )
-    wall_ms = round(task.latency_ms + (time.perf_counter() - t_resume) * 1000.0, 2)
-    return await finalize_agent_run_response(
-        request_id=req_id,
-        goal=task.goal,
-        result=resumed,
-        total_latency_ms=wall_ms,
-        company_name=company_name,
-        db=db,
-    )
+            t_resume = time.perf_counter()
+            active_runner = runner or AgentRunner(registry=reg)
+            resumed = await active_runner.resume(
+                task_id=task.id, db=db, worker_id=effective_worker, request_id=req_id
+            )
+            wall_ms = round(task.latency_ms + (time.perf_counter() - t_resume) * 1000.0, 2)
+            wf_span.update(output={"status": resumed.status, "steps_taken": resumed.steps_taken})
+            return await finalize_agent_run_response(
+                request_id=req_id,
+                goal=task.goal,
+                result=resumed,
+                total_latency_ms=wall_ms,
+                company_name=company_name,
+                db=db,
+            )
 
 
 async def resume_interrupted_task(
@@ -447,26 +521,35 @@ async def resume_interrupted_task(
     effective_worker = worker_id or f"worker-{os.getpid()}"
     reg = registry or get_default_registry()
     t_repo = TaskRepository(db)
+    trace_id = seed_trace_id(task_id)
 
     _, company_name = await _get_active_task_and_company(db, task_id)
     claimed = await t_repo.claim_task_for_resume(task_id, locked_by=effective_worker)
     if claimed is None:
         raise WorkflowNotFoundError(f"Task '{task_id}' not found")
 
-    t0 = time.perf_counter()
-    active_runner = runner or AgentRunner(registry=reg)
-    resumed = await active_runner.resume(
-        task_id=claimed.id, db=db, worker_id=effective_worker, request_id=req_id
-    )
-    wall_ms = round(claimed.latency_ms + (time.perf_counter() - t0) * 1000.0, 2)
-    return await finalize_agent_run_response(
-        request_id=req_id,
-        goal=claimed.goal,
-        result=resumed,
-        total_latency_ms=wall_ms,
-        company_name=company_name,
-        db=db,
-    )
+    with bind_trace_attributes(session_id=claimed.session_id, tags=["workflow", "resume"]):
+        async with observe_span(
+            "workflow.resume",
+            trace_id=trace_id,
+            input={"task_id": task_id, "worker_id": effective_worker},
+            metadata={"request_id": req_id},
+        ) as wf_span:
+            t0 = time.perf_counter()
+            active_runner = runner or AgentRunner(registry=reg)
+            resumed = await active_runner.resume(
+                task_id=claimed.id, db=db, worker_id=effective_worker, request_id=req_id
+            )
+            wall_ms = round(claimed.latency_ms + (time.perf_counter() - t0) * 1000.0, 2)
+            wf_span.update(output={"status": resumed.status, "steps_taken": resumed.steps_taken})
+            return await finalize_agent_run_response(
+                request_id=req_id,
+                goal=claimed.goal,
+                result=resumed,
+                total_latency_ms=wall_ms,
+                company_name=company_name,
+                db=db,
+            )
 
 
 async def reconcile_unknown_tool(
@@ -486,6 +569,7 @@ async def reconcile_unknown_tool(
     """
     effective_worker = worker_id or f"ops-{os.getpid()}"
     t_repo = TaskRepository(db)
+    trace_id = seed_trace_id(task_id)
 
     task_before, _ = await _get_active_task_and_company(db, task_id)
     prev_status = task_before.status
@@ -500,91 +584,128 @@ async def reconcile_unknown_tool(
     if claimed is None:
         raise WorkflowNotFoundError(f"Task '{task_id}' not found")
 
-    await db.refresh(exec_row)
-    if exec_row.status != "UNKNOWN" or exec_row.is_idempotent:
-        if prev_status == "INTERRUPTED":
-            await t_repo.mark_interrupted(claimed.id, reason=claimed.error_message)
-        else:
-            await t_repo.mark_waiting_for_approval(
-                claimed.id, claimed.steps_taken, claimed.total_tokens, claimed.latency_ms
-            )
-        await db.commit()
-        raise TaskConflictError(
-            f"ToolExecution '{tool_execution_id}' is not an UNKNOWN non-idempotent execution "
-            f"(status='{exec_row.status}', is_idempotent={exec_row.is_idempotent})"
-        )
-
-    await t_repo.reconcile_tool_execution(
-        exec_row.id, outcome=outcome, reviewer=reviewer, note=note, external_id=external_id
-    )
-
-    dispatch = await t_repo.get_outreach_dispatch_by_key(exec_row.idempotency_key)
-    if dispatch is not None and dispatch.status == "SENDING":
-        if outcome == "CONFIRMED_SUCCEEDED":
-            await t_repo.complete_outreach_dispatch(
-                dispatch.id, provider_message_id=external_id or f"reconciled_{exec_row.id}"
-            )
-        else:
-            await t_repo.fail_outreach_dispatch(dispatch.id, error_message=note)
-
-    if exec_row.step_id is not None:
-        if outcome == "CONFIRMED_SUCCEEDED":
-            tool_msg_content = json.dumps(exec_row.output_payload)
-        else:
-            tool_msg_content = json.dumps({"status": "not_executed", "error": note})
-        await t_repo.append_step_tool_message(
-            exec_row.step_id,
-            {
-                "role": "tool",
-                "tool_call_id": exec_row.tool_call_id,
-                "name": exec_row.tool_name,
-                "content": tool_msg_content,
+    with bind_trace_attributes(session_id=claimed.session_id, tags=["workflow", "reconcile"]):
+        async with observe_span(
+            "workflow.reconcile",
+            trace_id=trace_id,
+            input={
+                "task_id": task_id,
+                "tool_execution_id": tool_execution_id,
+                "outcome": outcome,
+                "reviewer": reviewer,
             },
-        )
+        ) as wf_span:
+            await db.refresh(exec_row)
+            if exec_row.status != "UNKNOWN" or exec_row.is_idempotent:
+                if prev_status == "INTERRUPTED":
+                    await t_repo.mark_interrupted(claimed.id, reason=claimed.error_message)
+                else:
+                    await t_repo.mark_waiting_for_approval(
+                        claimed.id, claimed.steps_taken, claimed.total_tokens, claimed.latency_ms
+                    )
+                await db.commit()
+                raise TaskConflictError(
+                    f"ToolExecution '{tool_execution_id}' is not an UNKNOWN non-idempotent execution "
+                    f"(status='{exec_row.status}', is_idempotent={exec_row.is_idempotent})"
+                )
 
-    # Check if any other PENDING or UNKNOWN non-idempotent executions remain on this task
-    all_execs = await t_repo.get_tool_executions(claimed.id)
-    unresolved = [
-        ex
-        for ex in all_execs
-        if ex.approval_status == "PENDING" or (not ex.is_idempotent and ex.status == "UNKNOWN")
-    ]
-    if unresolved:
-        await t_repo.mark_waiting_for_approval(
-            claimed.id,
-            claimed.steps_taken,
-            claimed.total_tokens,
-            claimed.latency_ms,
-            reason="Additional approvals or unknown tool reconciliations remain.",
-        )
-        eligible = False
-    else:
-        await t_repo.mark_interrupted(
-            claimed.id, reason="All unknown tool executions reconciled; eligible for resume."
-        )
-        eligible = True
+            await t_repo.reconcile_tool_execution(
+                exec_row.id, outcome=outcome, reviewer=reviewer, note=note, external_id=external_id
+            )
 
-    await db.commit()
-    await db.refresh(claimed)
-    return {
-        "task_id": claimed.id,
-        "tool_execution_id": exec_row.id,
-        "tool_status": exec_row.status,
-        "task_status": claimed.status,
-        "eligible_for_resume": eligible,
-    }
+            dispatch = await t_repo.get_outreach_dispatch_by_key(exec_row.idempotency_key)
+            if dispatch is not None and dispatch.status == "SENDING":
+                if outcome == "CONFIRMED_SUCCEEDED":
+                    await t_repo.complete_outreach_dispatch(
+                        dispatch.id, provider_message_id=external_id or f"reconciled_{exec_row.id}"
+                    )
+                else:
+                    await t_repo.fail_outreach_dispatch(dispatch.id, error_message=note)
+
+            if exec_row.step_id is not None:
+                if outcome == "CONFIRMED_SUCCEEDED":
+                    tool_msg_content = json.dumps(exec_row.output_payload)
+                else:
+                    tool_msg_content = json.dumps({"status": "not_executed", "error": note})
+                await t_repo.append_step_tool_message(
+                    exec_row.step_id,
+                    {
+                        "role": "tool",
+                        "tool_call_id": exec_row.tool_call_id,
+                        "name": exec_row.tool_name,
+                        "content": tool_msg_content,
+                    },
+                )
+
+            # Check if any other PENDING or UNKNOWN non-idempotent executions remain on this task
+            all_execs = await t_repo.get_tool_executions(claimed.id)
+            unresolved = [
+                ex
+                for ex in all_execs
+                if ex.approval_status == "PENDING"
+                or (not ex.is_idempotent and ex.status == "UNKNOWN")
+            ]
+            if unresolved:
+                await t_repo.mark_waiting_for_approval(
+                    claimed.id,
+                    claimed.steps_taken,
+                    claimed.total_tokens,
+                    claimed.latency_ms,
+                    reason="Additional approvals or unknown tool reconciliations remain.",
+                )
+                eligible = False
+            else:
+                await t_repo.mark_interrupted(
+                    claimed.id,
+                    reason="All unknown tool executions reconciled; eligible for resume.",
+                )
+                eligible = True
+
+            await db.commit()
+            await db.refresh(claimed)
+            result_summary = {
+                "task_id": claimed.id,
+                "tool_execution_id": exec_row.id,
+                "tool_status": exec_row.status,
+                "task_status": claimed.status,
+                "eligible_for_resume": eligible,
+            }
+            wf_span.update(output=result_summary)
+            emit_score(
+                "hitl_decision",
+                outcome,
+                trace_id=trace_id,
+                data_type="CATEGORICAL",
+                comment=note,
+            )
+            return result_summary
 
 
 async def cancel_workflow_task(
     *, db: AsyncSession, task_id: str, reason: Optional[str] = None
 ) -> Task:
     """Cancel a WAITING_FOR_APPROVAL or INTERRUPTED task cleanly."""
-    await _get_active_task_and_company(db, task_id)
-    t_repo = TaskRepository(db)
-    cancelled = await t_repo.cancel_task(task_id, reason=reason)
-    if cancelled is None:
-        raise WorkflowNotFoundError(f"Task '{task_id}' not found")
-    return cancelled
+    task, _ = await _get_active_task_and_company(db, task_id)
+    trace_id = seed_trace_id(task_id)
+    with bind_trace_attributes(session_id=task.session_id, tags=["workflow", "cancel"]):
+        async with observe_span(
+            "workflow.cancel",
+            trace_id=trace_id,
+            input={"task_id": task_id, "reason": reason},
+        ) as wf_span:
+            t_repo = TaskRepository(db)
+            cancelled = await t_repo.cancel_task(task_id, reason=reason)
+            if cancelled is None:
+                raise WorkflowNotFoundError(f"Task '{task_id}' not found")
+            wf_span.update(output={"task_status": cancelled.status})
+            emit_score(
+                "hitl_decision",
+                "CANCELLED",
+                trace_id=trace_id,
+                data_type="CATEGORICAL",
+                comment=reason,
+            )
+            return cancelled
 
 
 async def sweep_expired_workflow_leases(db: Optional[AsyncSession] = None) -> dict[str, Any]:

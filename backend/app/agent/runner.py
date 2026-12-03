@@ -19,6 +19,7 @@ from app.core.logger import log
 from app.db.models import Task, TaskStep, ToolExecution
 from app.db.repositories import SessionRepository, TaskRepository
 from app.llm import LLMRequest, LLMResponse, ToolCallPayload, call_llm
+from app.observability import bind_trace_attributes, observe_span, seed_trace_id
 
 settings = get_settings()
 
@@ -150,18 +151,23 @@ async def _persist_run_memories(
     target_domain: Optional[str],
 ) -> None:
     """Extract and upsert grounded SessionMemory records from executed tool calls."""
-    extracted = extract_memories_from_run(tool_calls=tool_calls, target_domain=target_domain)
-    for mem in extracted:
-        await session_repo.upsert_memory(
-            session_id=session_id,
-            memory_type=mem.memory_type,
-            key=mem.key,
-            value=mem.value,
-            source_url=mem.source_url,
-            source_quote=mem.source_quote,
-            confidence=mem.confidence,
-            is_verified=mem.is_verified,
-        )
+    async with observe_span(
+        "agent.memory_persist",
+        metadata={"session_id": session_id, "tool_calls_count": len(tool_calls)},
+    ) as mem_span:
+        extracted = extract_memories_from_run(tool_calls=tool_calls, target_domain=target_domain)
+        for mem in extracted:
+            await session_repo.upsert_memory(
+                session_id=session_id,
+                memory_type=mem.memory_type,
+                key=mem.key,
+                value=mem.value,
+                source_url=mem.source_url,
+                source_quote=mem.source_quote,
+                confidence=mem.confidence,
+                is_verified=mem.is_verified,
+            )
+        mem_span.update(output={"memories_persisted": len(extracted)})
 
 
 async def _commit_checkpoint(db: Optional[AsyncSession]) -> None:
@@ -555,23 +561,49 @@ class AgentRunner:
                     0.0,
                 )
 
-            if idx in cached_outputs:
-                return idx, tc, cached_outputs[idx], None, 0.0
-
             t0 = time.perf_counter()
-            try:
-                async with semaphore:
-                    out = await self.registry.execute_tool(
-                        name=tc.name,
-                        args=tc.arguments,
-                        timeout_seconds=self.per_tool_timeout,
-                        authorized_permission_level=effective_perm,
+            async with observe_span(
+                f"tool.{tc.name}",
+                as_type="tool",
+                input=tc.arguments,
+                metadata={
+                    "tool_call_id": tc.id,
+                    "step": step,
+                    "cached_idempotent": idx in cached_outputs,
+                },
+            ) as tool_span:
+                if idx in cached_outputs:
+                    cached_out = cached_outputs[idx]
+                    tool_span.update(
+                        output=cached_out.data
+                        if cached_out.success
+                        else {"error": cached_out.error},
+                        metadata={"cached_idempotent": True, "is_error": not cached_out.success},
                     )
-                dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                return idx, tc, out, None, dur_ms
-            except BaseException as exc:
-                dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                return idx, tc, None, exc, dur_ms
+                    return idx, tc, cached_out, None, 0.0
+
+                try:
+                    async with semaphore:
+                        out = await self.registry.execute_tool(
+                            name=tc.name,
+                            args=tc.arguments,
+                            timeout_seconds=self.per_tool_timeout,
+                            authorized_permission_level=effective_perm,
+                        )
+                    dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    tool_span.update(
+                        output=out.data if out.success else {"error": out.error},
+                        metadata={"is_error": not out.success, "latency_ms": dur_ms},
+                    )
+                    return idx, tc, out, None, dur_ms
+                except BaseException as exc:
+                    dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    tool_span.update(
+                        level="ERROR",
+                        status_message=str(exc),
+                        metadata={"is_error": True, "latency_ms": dur_ms},
+                    )
+                    return idx, tc, None, exc, dur_ms
 
         exec_indices = [idx for idx in range(len(tool_calls)) if idx not in pending_indices]
         tool_results = await asyncio.gather(
@@ -721,76 +753,126 @@ class AgentRunner:
             for step in range(start_step, effective_max_steps):
                 log.info(f"[{req_id}] Agent step {step + 1}/{effective_max_steps} started")
 
-                compacted_messages = compact_messages(
-                    messages, max_history_tokens=self.history_budget, preserve_recent_turns=2
-                )
-
-                req = LLMRequest(
-                    messages=compacted_messages,
-                    tools=openai_tools if openai_tools else None,
-                    tool_choice="auto" if openai_tools else None,
-                    model=effective_model,
-                    temperature=0.2,
-                    max_tokens=512,
-                    request_id=f"{req_id}_s{step}",
-                )
-
-                resp = await call_llm(req)
-                total_tokens += resp.total_tokens
-                assistant_msg = _build_assistant_message(resp)
-
-                step_row_id: Optional[str] = None
-                if task_repo is not None and active_task_id is not None:
-                    step_row = await task_repo.record_step(
-                        task_id=active_task_id,
-                        step_index=step,
-                        assistant_message=assistant_msg,
-                        prompt_tokens=resp.prompt_tokens,
-                        completion_tokens=resp.completion_tokens,
-                        latency_ms=resp.latency_ms,
-                    )
-                    step_row_id = step_row.id
-                    await task_repo.refresh_heartbeat(
-                        active_task_id,
-                        locked_by=effective_worker_id,
-                        lease_seconds=self.lease_seconds,
-                    )
-                    await _commit_checkpoint(db)
-
-                # Case A: Model emitted final answer (no tool calls)
-                if not resp.tool_calls:
-                    clean_content = (resp.content or "").strip()
-                    if not clean_content:
-                        log.warning(
-                            f"[{req_id}] Model returned empty content without tool calls at step {step + 1}."
+                async with observe_span(
+                    f"agent.step.{step}",
+                    metadata={"step": step + 1, "max_steps": effective_max_steps},
+                ) as step_span:
+                    with observe_span(
+                        "agent.context_compact",
+                        metadata={
+                            "history_budget": self.history_budget,
+                            "before_count": len(messages),
+                        },
+                    ) as compact_span:
+                        compacted_messages = compact_messages(
+                            messages,
+                            max_history_tokens=self.history_budget,
+                            preserve_recent_turns=2,
                         )
-                        if step < effective_max_steps - 1:
-                            messages.append(
-                                {
-                                    "role": "user",
-                                    "content": "Your previous response was empty. Please provide your findings or invoke an appropriate tool.",
-                                }
+                        compact_span.update(output={"after_count": len(compacted_messages)})
+
+                    req = LLMRequest(
+                        messages=compacted_messages,
+                        tools=openai_tools if openai_tools else None,
+                        tool_choice="auto" if openai_tools else None,
+                        model=effective_model,
+                        temperature=0.2,
+                        max_tokens=512,
+                        request_id=f"{req_id}_s{step}",
+                    )
+
+                    resp = await call_llm(req)
+                    total_tokens += resp.total_tokens
+                    assistant_msg = _build_assistant_message(resp)
+
+                    step_row_id: Optional[str] = None
+                    if task_repo is not None and active_task_id is not None:
+                        step_row = await task_repo.record_step(
+                            task_id=active_task_id,
+                            step_index=step,
+                            assistant_message=assistant_msg,
+                            prompt_tokens=resp.prompt_tokens,
+                            completion_tokens=resp.completion_tokens,
+                            latency_ms=resp.latency_ms,
+                        )
+                        step_row_id = step_row.id
+                        await task_repo.refresh_heartbeat(
+                            active_task_id,
+                            locked_by=effective_worker_id,
+                            lease_seconds=self.lease_seconds,
+                        )
+                        await _commit_checkpoint(db)
+
+                    # Case A: Model emitted final answer (no tool calls)
+                    if not resp.tool_calls:
+                        clean_content = (resp.content or "").strip()
+                        if not clean_content:
+                            log.warning(
+                                f"[{req_id}] Model returned empty content without tool calls at step {step + 1}."
                             )
-                            continue
+                            step_span.update(output={"empty_response": True})
+                            if step < effective_max_steps - 1:
+                                messages.append(
+                                    {
+                                        "role": "user",
+                                        "content": "Your previous response was empty. Please provide your findings or invoke an appropriate tool.",
+                                    }
+                                )
+                                continue
+
+                            latency_ms = _elapsed_ms()
+                            empty_msg = (
+                                "Agent failed to produce a final answer (received empty response)."
+                            )
+                            if task_repo is not None and active_task_id is not None:
+                                await task_repo.mark_failed(
+                                    task_id=active_task_id,
+                                    error_message=empty_msg,
+                                    steps_taken=step + 1,
+                                    total_tokens=total_tokens,
+                                    latency_ms=latency_ms,
+                                )
+                                await _commit_checkpoint(db)
+                            return AgentRunResult(
+                                final_answer=empty_msg,
+                                steps_taken=step + 1,
+                                is_completed=False,
+                                status="FAILED",
+                                tool_calls=tool_call_trace,
+                                total_tokens=total_tokens,
+                                latency_ms=latency_ms,
+                                session_id=active_session_id,
+                                task_id=active_task_id,
+                            )
 
                         latency_ms = _elapsed_ms()
-                        empty_msg = (
-                            "Agent failed to produce a final answer (received empty response)."
+                        log.info(
+                            f"[{req_id}] Agent satisfied goal at step {step + 1} "
+                            f"(latency={latency_ms:.0f}ms, total_tokens={total_tokens})"
                         )
-                        if task_repo is not None and active_task_id is not None:
-                            await task_repo.mark_failed(
+                        if (
+                            session_repo is not None
+                            and task_repo is not None
+                            and active_session_id is not None
+                            and active_task_id is not None
+                        ):
+                            await _persist_run_memories(
+                                session_repo, active_session_id, tool_call_trace, target_domain
+                            )
+                            await task_repo.mark_completed(
                                 task_id=active_task_id,
-                                error_message=empty_msg,
+                                final_answer=clean_content,
                                 steps_taken=step + 1,
                                 total_tokens=total_tokens,
                                 latency_ms=latency_ms,
                             )
                             await _commit_checkpoint(db)
+                        step_span.update(output={"completed": True, "tokens": resp.total_tokens})
                         return AgentRunResult(
-                            final_answer=empty_msg,
+                            final_answer=clean_content,
                             steps_taken=step + 1,
-                            is_completed=False,
-                            status="FAILED",
+                            is_completed=True,
+                            status="COMPLETED",
                             tool_calls=tool_call_trace,
                             total_tokens=total_tokens,
                             latency_ms=latency_ms,
@@ -798,176 +880,159 @@ class AgentRunner:
                             task_id=active_task_id,
                         )
 
-                    latency_ms = _elapsed_ms()
-                    log.info(
-                        f"[{req_id}] Agent satisfied goal at step {step + 1} "
-                        f"(latency={latency_ms:.0f}ms, total_tokens={total_tokens})"
+                    # Case B: Model requested tool invocations
+                    messages.append(assistant_msg)
+                    step_sig = "|".join(
+                        f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True)}"
+                        for tc in resp.tool_calls
                     )
-                    if (
-                        session_repo is not None
-                        and task_repo is not None
-                        and active_session_id is not None
-                        and active_task_id is not None
-                    ):
-                        await _persist_run_memories(
-                            session_repo, active_session_id, tool_call_trace, target_domain
+                    cycle_detected = step_sig in call_signatures[-2:] if call_signatures else False
+                    call_signatures.append(step_sig)
+
+                    if cycle_detected:
+                        log.warning(
+                            f"[{req_id}] Cycle detected at step {step + 1}: "
+                            f"Identical tool call repeated. Injecting breaker directive."
                         )
-                        await task_repo.mark_completed(
-                            task_id=active_task_id,
-                            final_answer=clean_content,
+
+                    turn_tool_messages, pending_approvals = await self._execute_tool_batch(
+                        tool_calls=resp.tool_calls,
+                        step=step,
+                        step_row_id=step_row_id,
+                        cycle_detected=cycle_detected,
+                        effective_perm=effective_perm,
+                        semaphore=semaphore,
+                        req_id=req_id,
+                        db=db,
+                        task_repo=task_repo,
+                        active_task_id=active_task_id,
+                        tool_call_trace=tool_call_trace,
+                    )
+
+                    if pending_approvals:
+                        latency_ms = _elapsed_ms()
+                        pause_msg = "Workflow paused awaiting human approval for pending action(s)."
+                        if task_repo is not None and active_task_id is not None:
+                            await task_repo.mark_waiting_for_approval(
+                                task_id=active_task_id,
+                                steps_taken=step + 1,
+                                total_tokens=total_tokens,
+                                latency_ms=latency_ms,
+                                reason=pause_msg,
+                            )
+                            await _commit_checkpoint(db)
+                        log.info(
+                            f"[{req_id}] Pausing task '{active_task_id}' at step {step + 1} "
+                            f"for {len(pending_approvals)} pending approval(s)"
+                        )
+                        step_span.update(
+                            output={
+                                "paused_for_approval": True,
+                                "pending_count": len(pending_approvals),
+                            }
+                        )
+                        return AgentRunResult(
+                            final_answer=pause_msg,
                             steps_taken=step + 1,
+                            is_completed=False,
+                            status="WAITING_FOR_APPROVAL",
+                            pending_approvals=pending_approvals,
+                            tool_calls=tool_call_trace,
                             total_tokens=total_tokens,
                             latency_ms=latency_ms,
-                        )
-                        await _commit_checkpoint(db)
-                    return AgentRunResult(
-                        final_answer=clean_content,
-                        steps_taken=step + 1,
-                        is_completed=True,
-                        status="COMPLETED",
-                        tool_calls=tool_call_trace,
-                        total_tokens=total_tokens,
-                        latency_ms=latency_ms,
-                        session_id=active_session_id,
-                        task_id=active_task_id,
-                    )
-
-                # Case B: Model requested tool invocations
-                messages.append(assistant_msg)
-                step_sig = "|".join(
-                    f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True)}"
-                    for tc in resp.tool_calls
-                )
-                cycle_detected = step_sig in call_signatures[-2:] if call_signatures else False
-                call_signatures.append(step_sig)
-
-                if cycle_detected:
-                    log.warning(
-                        f"[{req_id}] Cycle detected at step {step + 1}: "
-                        f"Identical tool call repeated. Injecting breaker directive."
-                    )
-
-                turn_tool_messages, pending_approvals = await self._execute_tool_batch(
-                    tool_calls=resp.tool_calls,
-                    step=step,
-                    step_row_id=step_row_id,
-                    cycle_detected=cycle_detected,
-                    effective_perm=effective_perm,
-                    semaphore=semaphore,
-                    req_id=req_id,
-                    db=db,
-                    task_repo=task_repo,
-                    active_task_id=active_task_id,
-                    tool_call_trace=tool_call_trace,
-                )
-
-                if pending_approvals:
-                    latency_ms = _elapsed_ms()
-                    pause_msg = "Workflow paused awaiting human approval for pending action(s)."
-                    if task_repo is not None and active_task_id is not None:
-                        await task_repo.mark_waiting_for_approval(
+                            session_id=active_session_id,
                             task_id=active_task_id,
-                            steps_taken=step + 1,
-                            total_tokens=total_tokens,
-                            latency_ms=latency_ms,
-                            reason=pause_msg,
                         )
-                        await _commit_checkpoint(db)
-                    log.info(
-                        f"[{req_id}] Pausing task '{active_task_id}' at step {step + 1} "
-                        f"for {len(pending_approvals)} pending approval(s)"
-                    )
-                    return AgentRunResult(
-                        final_answer=pause_msg,
-                        steps_taken=step + 1,
-                        is_completed=False,
-                        status="WAITING_FOR_APPROVAL",
-                        pending_approvals=pending_approvals,
-                        tool_calls=tool_call_trace,
-                        total_tokens=total_tokens,
-                        latency_ms=latency_ms,
-                        session_id=active_session_id,
-                        task_id=active_task_id,
-                    )
 
-                messages.extend(turn_tool_messages)
+                    step_span.update(
+                        output={
+                            "tool_calls_count": len(resp.tool_calls),
+                            "cycle_detected": cycle_detected,
+                        }
+                    )
+                    messages.extend(turn_tool_messages)
 
             # Forced Final Synthesis Turn when max_steps is reached
             log.warning(
                 f"[{req_id}] Reached max_steps ({effective_max_steps}) without final answer. "
                 f"Triggering forced final synthesis turn."
             )
-            messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        "You have reached the maximum step limit. "
-                        "Synthesize your final evaluation, company offerings, and key findings "
-                        "based strictly on the evidence and tool results gathered so far."
-                    ),
-                }
-            )
-
-            compacted_synth_messages = compact_messages(
-                messages, max_history_tokens=self.history_budget, preserve_recent_turns=2
-            )
-            synth_req = LLMRequest(
-                messages=compacted_synth_messages,
-                tools=None,
-                tool_choice=None,
-                model=effective_model,
-                temperature=0.2,
-                max_tokens=1500,
-                request_id=f"{req_id}_forced_synth",
-            )
-
-            synth_resp = await call_llm(synth_req)
-            total_tokens += synth_resp.total_tokens
-            latency_ms = _elapsed_ms()
-
-            if task_repo is not None and active_task_id is not None:
-                await task_repo.record_step(
-                    task_id=active_task_id,
-                    step_index=effective_max_steps,
-                    assistant_message=_build_assistant_message(synth_resp),
-                    prompt_tokens=synth_resp.prompt_tokens,
-                    completion_tokens=synth_resp.completion_tokens,
-                    latency_ms=synth_resp.latency_ms,
+            async with observe_span(
+                "agent.forced_synthesis",
+                metadata={"max_steps": effective_max_steps},
+            ) as synth_span:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "You have reached the maximum step limit. "
+                            "Synthesize your final evaluation, company offerings, and key findings "
+                            "based strictly on the evidence and tool results gathered so far."
+                        ),
+                    }
                 )
 
-            clean_synth = (synth_resp.content or "").strip()
-            if not clean_synth:
-                clean_synth = "Agent forced synthesis produced an empty response."
-
-            if (
-                session_repo is not None
-                and task_repo is not None
-                and active_session_id is not None
-                and active_task_id is not None
-            ):
-                await _persist_run_memories(
-                    session_repo, active_session_id, tool_call_trace, target_domain
+                compacted_synth_messages = compact_messages(
+                    messages, max_history_tokens=self.history_budget, preserve_recent_turns=2
                 )
-                await task_repo.mark_completed(
-                    task_id=active_task_id,
+                synth_req = LLMRequest(
+                    messages=compacted_synth_messages,
+                    tools=None,
+                    tool_choice=None,
+                    model=effective_model,
+                    temperature=0.2,
+                    max_tokens=1500,
+                    request_id=f"{req_id}_forced_synth",
+                )
+
+                synth_resp = await call_llm(synth_req)
+                total_tokens += synth_resp.total_tokens
+                latency_ms = _elapsed_ms()
+
+                if task_repo is not None and active_task_id is not None:
+                    await task_repo.record_step(
+                        task_id=active_task_id,
+                        step_index=effective_max_steps,
+                        assistant_message=_build_assistant_message(synth_resp),
+                        prompt_tokens=synth_resp.prompt_tokens,
+                        completion_tokens=synth_resp.completion_tokens,
+                        latency_ms=synth_resp.latency_ms,
+                    )
+
+                clean_synth = (synth_resp.content or "").strip()
+                if not clean_synth:
+                    clean_synth = "Agent forced synthesis produced an empty response."
+
+                if (
+                    session_repo is not None
+                    and task_repo is not None
+                    and active_session_id is not None
+                    and active_task_id is not None
+                ):
+                    await _persist_run_memories(
+                        session_repo, active_session_id, tool_call_trace, target_domain
+                    )
+                    await task_repo.mark_completed(
+                        task_id=active_task_id,
+                        final_answer=clean_synth,
+                        steps_taken=effective_max_steps + 1,
+                        total_tokens=total_tokens,
+                        latency_ms=latency_ms,
+                    )
+                    await _commit_checkpoint(db)
+
+                synth_span.update(output={"tokens": synth_resp.total_tokens})
+                return AgentRunResult(
                     final_answer=clean_synth,
                     steps_taken=effective_max_steps + 1,
+                    is_completed=False,
+                    status="COMPLETED",
+                    tool_calls=tool_call_trace,
                     total_tokens=total_tokens,
                     latency_ms=latency_ms,
+                    session_id=active_session_id,
+                    task_id=active_task_id,
                 )
-                await _commit_checkpoint(db)
-
-            return AgentRunResult(
-                final_answer=clean_synth,
-                steps_taken=effective_max_steps + 1,
-                is_completed=False,
-                status="COMPLETED",
-                tool_calls=tool_call_trace,
-                total_tokens=total_tokens,
-                latency_ms=latency_ms,
-                session_id=active_session_id,
-                task_id=active_task_id,
-            )
         except BaseException as exc:
             await _mark_task_failed_safely(
                 db=db,
@@ -1112,26 +1177,65 @@ class AgentRunner:
             f"session_id={active_session_id}, task_id={active_task_id}, allow_write_tools={allow_write_tools}"
         )
 
-        return await self._execute_react_loop(
-            messages=messages,
-            start_step=0,
-            effective_max_steps=effective_max_steps,
-            effective_allowed=effective_allowed,
-            allow_write_tools=allow_write_tools,
-            effective_model=self.model,
-            total_tokens=0,
-            tool_call_trace=[],
-            call_signatures=[],
-            prior_latency_ms=0.0,
-            db=db,
-            session_repo=session_repo,
-            task_repo=task_repo,
-            active_session_id=active_session_id,
-            active_task_id=active_task_id,
-            target_domain=domain,
-            effective_worker_id=effective_worker_id,
-            req_id=req_id,
-        )
+        trace_id = seed_trace_id(active_task_id or req_id)
+        with bind_trace_attributes(session_id=active_session_id, tags=["agent"]):
+            async with observe_span(
+                "agent.run",
+                as_type="agent",
+                trace_id=trace_id,
+                input={
+                    "goal": goal,
+                    "company_name": company_name,
+                    "domain": domain,
+                    "allow_write_tools": allow_write_tools,
+                },
+                metadata={
+                    "request_id": req_id,
+                    "task_id": active_task_id,
+                    "session_id": active_session_id,
+                    "max_steps": effective_max_steps,
+                },
+            ) as run_span:
+                if prior_memory_block or prior_task_block:
+                    with observe_span(
+                        "agent.memory_load",
+                        metadata={"session_id": active_session_id},
+                    ) as mem_span:
+                        mem_span.update(
+                            output={
+                                "has_prior_memories": bool(prior_memory_block),
+                                "has_prior_tasks": bool(prior_task_block),
+                            }
+                        )
+                result = await self._execute_react_loop(
+                    messages=messages,
+                    start_step=0,
+                    effective_max_steps=effective_max_steps,
+                    effective_allowed=effective_allowed,
+                    allow_write_tools=allow_write_tools,
+                    effective_model=self.model,
+                    total_tokens=0,
+                    tool_call_trace=[],
+                    call_signatures=[],
+                    prior_latency_ms=0.0,
+                    db=db,
+                    session_repo=session_repo,
+                    task_repo=task_repo,
+                    active_session_id=active_session_id,
+                    active_task_id=active_task_id,
+                    target_domain=domain,
+                    effective_worker_id=effective_worker_id,
+                    req_id=req_id,
+                )
+                run_span.update(
+                    output=result.final_answer,
+                    metadata={
+                        "status": result.status,
+                        "steps_taken": result.steps_taken,
+                        "total_tokens": result.total_tokens,
+                    },
+                )
+                return result
 
     async def resume(
         self,
@@ -1152,6 +1256,50 @@ class AgentRunner:
         if task is None:
             raise ValueError(f"Task '{task_id}' not found")
 
+        req_id = request_id or f"rsm_{int(time.perf_counter() * 1000)}"
+        with bind_trace_attributes(session_id=task.session_id, tags=["agent", "resume"]):
+            async with observe_span(
+                "agent.resume",
+                as_type="agent",
+                trace_id=seed_trace_id(task.id),
+                input={"task_id": task.id},
+                metadata={
+                    "request_id": req_id,
+                    "task_id": task.id,
+                    "session_id": task.session_id,
+                    "allow_write_tools": task.allow_write_tools,
+                },
+            ) as resume_span:
+                result = await self._resume_task_body(
+                    task=task,
+                    db=db,
+                    task_repo=task_repo,
+                    session_repo=session_repo,
+                    worker_id=worker_id,
+                    max_steps=max_steps,
+                    req_id=req_id,
+                )
+                resume_span.update(
+                    output=result.final_answer,
+                    metadata={
+                        "status": result.status,
+                        "steps_taken": result.steps_taken,
+                        "total_tokens": result.total_tokens,
+                    },
+                )
+                return result
+
+    async def _resume_task_body(
+        self,
+        *,
+        task: Task,
+        db: AsyncSession,
+        task_repo: TaskRepository,
+        session_repo: SessionRepository,
+        worker_id: Optional[str],
+        max_steps: Optional[int],
+        req_id: str,
+    ) -> AgentRunResult:
         sess = await session_repo.get_session(task.session_id)
         target_domain = sess.domain if sess else None
 
@@ -1160,7 +1308,6 @@ class AgentRunner:
         effective_allow_write = task.allow_write_tools
         effective_model = task.model or self.model
         effective_worker_id = worker_id or f"worker-{os.getpid()}"
-        req_id = request_id or f"rsm_{int(time.perf_counter() * 1000)}"
 
         steps = await task_repo.get_steps(task.id)
         all_execs = await task_repo.get_tool_executions(task.id)

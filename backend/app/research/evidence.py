@@ -1,5 +1,5 @@
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import ValidationError
 
@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.core.json_utils import _safe_parse_json
 from app.core.logger import log
 from app.llm import LLMRequest, LLMResponse, call_llm
+from app.observability import emit_score, observe_span
 from app.research.models import EvidenceCitation, LLMResearchOutput
 from app.research.ranker import RankedChunk
 
@@ -132,9 +133,35 @@ async def synthesize_evidence(
     Returns: (summary, citations, is_insufficient_evidence, insufficient_reasons)
     """
     criteria = qualification_criteria or []
+    async with observe_span(
+        "research.synthesize_evidence",
+        input={"company_name": company_name, "domain": domain, "chunks_count": len(ranked_chunks)},
+        metadata={"request_id": request_id, "criteria_count": len(criteria)},
+    ) as synth_span:
+        return await _synthesize_evidence_impl(
+            company_name=company_name,
+            domain=domain,
+            ranked_chunks=ranked_chunks,
+            request_id=request_id,
+            existing_summary=existing_summary,
+            criteria=criteria,
+            synth_span=synth_span,
+        )
 
+
+async def _synthesize_evidence_impl(
+    *,
+    company_name: str,
+    domain: Optional[str],
+    ranked_chunks: list[RankedChunk],
+    request_id: str,
+    existing_summary: Optional[str],
+    criteria: list[str],
+    synth_span: Any,
+) -> tuple[str, list[EvidenceCitation], bool, list[str]]:
     # State 1: No usable evidence
     if not ranked_chunks:
+        synth_span.update(output={"is_insufficient": True, "reason": "no_ranked_chunks"})
         return (
             f"Unable to gather sufficient public information on '{company_name}'.",
             [],
@@ -145,6 +172,9 @@ async def synthesize_evidence(
     # State 2: Insufficient evidence (below minimum threshold)
     total_words = sum(len(rc.chunk.split()) for rc in ranked_chunks)
     if total_words < 40:
+        synth_span.update(
+            output={"is_insufficient": True, "total_words": total_words, "reason": "below_40_words"}
+        )
         return (
             f"Retrieved content for '{company_name}' is too sparse to evaluate.",
             [],
@@ -312,10 +342,31 @@ Repair the output and return ONLY a valid JSON object matching this schema:
     insufficient_reasons = [r.strip() for r in validated_output.insufficient_reasons if r.strip()]
     raw_citations = [c.model_dump() for c in validated_output.citations]
 
-    citations = _verify_and_clean_citations(raw_citations, ranked_chunks)
+    with observe_span(
+        "research.verify_citations",
+        input={"raw_count": len(raw_citations)},
+    ) as verify_span:
+        citations = _verify_and_clean_citations(raw_citations, ranked_chunks)
+        raw_count = len(raw_citations)
+        verified_count = len(citations)
+        dropped_count = max(0, raw_count - verified_count)
+        ver_rate = (
+            verified_count / max(1, raw_count)
+            if raw_count > 0
+            else (1.0 if is_insufficient else 0.0)
+        )
+        verify_span.update(
+            output={
+                "raw_citations_count": raw_count,
+                "verified_citations_count": verified_count,
+                "dropped_citations_count": dropped_count,
+                "verification_rate": round(ver_rate, 4),
+            }
+        )
+    emit_score("citation_verification_rate", round(ver_rate, 4))
 
     # If qualification criteria were requested but 0 citations matched them, flag insufficiency
-    if qualification_criteria and not citations:
+    if criteria and not citations:
         is_insufficient = True
         insufficient_reasons.append("None of the requested qualification criteria could be cited.")
 
@@ -326,4 +377,12 @@ Repair the output and return ONLY a valid JSON object matching this schema:
             "No verifiable citations could be grounded in the retrieved sources."
         )
 
+    synth_span.update(
+        output={
+            "raw_citations_count": raw_count,
+            "verified_citations_count": verified_count,
+            "dropped_citations_count": dropped_count,
+            "is_insufficient_evidence": is_insufficient,
+        }
+    )
     return summary, citations, is_insufficient, insufficient_reasons

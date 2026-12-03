@@ -5,6 +5,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional, Union
 
 from fastapi.responses import StreamingResponse
@@ -28,6 +29,7 @@ from app.core.config import get_settings
 from app.core.json_utils import _safe_parse_json
 from app.core.logger import log
 from app.llm.prompts import SALES_ASSISTANT_SYSTEM_PROMPT
+from app.observability import observe_span, seed_trace_id, start_manual_generation
 
 settings = get_settings()
 
@@ -320,6 +322,7 @@ async def _execute_create(
     request_id: str,
     start_time: float,
     stream: bool = False,
+    attempt_stats: Optional[dict[str, Any]] = None,
 ) -> Any:
     retryer = AsyncRetrying(
         stop=stop_after_attempt(max_retries + 1),
@@ -332,6 +335,8 @@ async def _execute_create(
     try:
         async for attempt in retryer:
             with attempt:
+                if attempt_stats is not None:
+                    attempt_stats["attempts"] = int(attempt_stats.get("attempts", 0)) + 1
                 kwargs: dict[str, Any] = {
                     "model": req.model,
                     "messages": messages,  # type: ignore
@@ -341,6 +346,8 @@ async def _execute_create(
                     "stream": stream,
                     "timeout": timeout_seconds,
                 }
+                if stream:
+                    kwargs["stream_options"] = {"include_usage": True}
                 if req.response_format:
                     kwargs["response_format"] = req.response_format
                 if req.tools:
@@ -369,6 +376,8 @@ async def _execute_create(
                 f"[{request_id}] Model {req.model} exceeded token limit ({exc}). "
                 f"Automatically falling back to fast model '{settings.fast_model}'"
             )
+            if attempt_stats is not None:
+                attempt_stats["fallback_triggered"] = True
             req.model = settings.fast_model
             return await _execute_create(
                 llm_client=llm_client,
@@ -379,6 +388,7 @@ async def _execute_create(
                 request_id=request_id,
                 start_time=start_time,
                 stream=stream,
+                attempt_stats=attempt_stats,
             )
         latency_ms = (time.perf_counter() - start_time) * 1000.0
         log.error(f"[{request_id}] LLM call failed after {latency_ms:.0f}ms: {exc}")
@@ -406,24 +416,55 @@ async def call_llm(
     )
 
     start_time = time.perf_counter()
-    response = await _execute_create(
-        llm_client,
-        req,
-        messages,
-        timeout_seconds,
-        max_retries,
-        request_id,
-        start_time,
-        stream=req.stream,
-    )
+    model_params = {
+        "temperature": req.temperature,
+        "max_tokens": req.max_tokens,
+        "top_p": req.top_p,
+    }
+    attempt_stats: dict[str, Any] = {"attempts": 0, "fallback_triggered": False}
 
     if req.stream:
+        gen = start_manual_generation(
+            name="llm.chat_completion",
+            trace_id=seed_trace_id(request_id),
+            model=req.model,
+            model_parameters=model_params,
+            input=messages,
+            metadata={"request_id": request_id, "stream": True, "has_tools": bool(req.tools)},
+        )
+        try:
+            response = await _execute_create(
+                llm_client,
+                req,
+                messages,
+                timeout_seconds,
+                max_retries,
+                request_id,
+                start_time,
+                stream=True,
+                attempt_stats=attempt_stats,
+            )
+        except Exception as exc:
+            gen.update(
+                level="ERROR",
+                status_message=str(exc),
+                metadata={
+                    "attempt_count": attempt_stats["attempts"],
+                    "fallback_triggered": attempt_stats["fallback_triggered"],
+                },
+            )
+            gen.end()
+            raise
 
         async def _event_stream() -> AsyncIterator[str]:
             finish_reason = "stop"
             prompt_tokens = 0
             completion_tokens = 0
             total_tokens = 0
+            completion_start_time: Optional[datetime] = None
+            output_chunks: list[str] = []
+            preview_chars = 0
+            stream_error: Optional[str] = None
 
             try:
                 async with asyncio.timeout(timeout_seconds):
@@ -433,6 +474,11 @@ async def call_llm(
                             if choice.finish_reason:
                                 finish_reason = choice.finish_reason
                             if choice.delta and choice.delta.content:
+                                if completion_start_time is None:
+                                    completion_start_time = datetime.now(timezone.utc)
+                                if preview_chars < 4000:
+                                    output_chunks.append(choice.delta.content)
+                                    preview_chars += len(choice.delta.content)
                                 yield f"data: {json.dumps({'request_id': request_id, 'delta': choice.delta.content})}\n\n"
 
                         chunk_usage = getattr(chunk, "usage", None)
@@ -460,14 +506,16 @@ async def call_llm(
                 yield f"event: done\ndata: {json.dumps(done_payload)}\n\n"
             except (APITimeoutError, TimeoutError):
                 latency_ms = (time.perf_counter() - start_time) * 1000.0
+                stream_error = f"LLM request [{request_id}] timed out after {timeout_seconds}s"
                 log.error(f"[{request_id}] LLM stream timed out after {latency_ms:.0f}ms")
                 err_payload = {
                     "request_id": request_id,
-                    "detail": f"LLM request [{request_id}] timed out after {timeout_seconds}s",
+                    "detail": stream_error,
                 }
                 yield f"event: error\ndata: {json.dumps(err_payload)}\n\n"
             except Exception as exc:
                 latency_ms = (time.perf_counter() - start_time) * 1000.0
+                stream_error = str(exc)
                 log.error(f"[{request_id}] LLM stream failed after {latency_ms:.0f}ms: {exc}")
                 yield f"event: error\ndata: {json.dumps({'request_id': request_id, 'detail': str(exc)})}\n\n"
             finally:
@@ -476,6 +524,27 @@ async def call_llm(
                     res = close_fn()
                     if inspect.isawaitable(res):
                         await res
+                final_latency = round((time.perf_counter() - start_time) * 1000.0, 2)
+                gen.update(
+                    output="".join(output_chunks),
+                    model=req.model,
+                    completion_start_time=completion_start_time,
+                    usage_details={
+                        "input": prompt_tokens,
+                        "output": completion_tokens,
+                        "total": total_tokens,
+                    },
+                    metadata={
+                        "finish_reason": finish_reason,
+                        "is_truncated": finish_reason == "length",
+                        "attempt_count": attempt_stats["attempts"],
+                        "fallback_triggered": attempt_stats["fallback_triggered"],
+                        "latency_ms": final_latency,
+                    },
+                    level="ERROR" if stream_error else "DEFAULT",
+                    status_message=stream_error,
+                )
+                gen.end()
 
         return StreamingResponse(
             _event_stream(),
@@ -483,69 +552,116 @@ async def call_llm(
             headers={"Cache-Control": "no-cache"},
         )
 
-    latency_ms = (time.perf_counter() - start_time) * 1000.0
+    async with observe_span(
+        "llm.chat_completion",
+        as_type="generation",
+        trace_id=seed_trace_id(request_id),
+        model=req.model,
+        model_parameters=model_params,
+        input=messages,
+        metadata={"request_id": request_id, "stream": False, "has_tools": bool(req.tools)},
+    ) as gen_span:
+        response = await _execute_create(
+            llm_client,
+            req,
+            messages,
+            timeout_seconds,
+            max_retries,
+            request_id,
+            start_time,
+            stream=False,
+            attempt_stats=attempt_stats,
+        )
 
-    choice = response.choices[0]
-    finish_reason = choice.finish_reason or "stop"
-    is_truncated = finish_reason == "length"
-    usage = response.usage
+        latency_ms = (time.perf_counter() - start_time) * 1000.0
 
-    prompt_tokens = usage.prompt_tokens if usage else 0
-    completion_tokens = usage.completion_tokens if usage else 0
-    total_tokens = usage.total_tokens if usage else 0
+        choice = response.choices[0]
+        finish_reason = choice.finish_reason or "stop"
+        is_truncated = finish_reason == "length"
+        usage = response.usage
 
-    # Extract and parse tool calls safely
-    parsed_tool_calls: list[ToolCallPayload] = []
-    raw_tool_calls = getattr(choice.message, "tool_calls", None)
-    if raw_tool_calls:
-        for rtc in raw_tool_calls:
-            tc_id = getattr(rtc, "id", "") or str(uuid.uuid4())
-            fn = getattr(rtc, "function", None)
-            fn_name = getattr(fn, "name", "") if fn else ""
-            raw_args = getattr(fn, "arguments", "{}") if fn else "{}"
-            extra_content = getattr(rtc, "extra_content", None)
-            if not isinstance(extra_content, dict):
-                extra_content = None
+        prompt_tokens = usage.prompt_tokens if usage else 0
+        completion_tokens = usage.completion_tokens if usage else 0
+        total_tokens = usage.total_tokens if usage else 0
 
-            raw_args_str = raw_args if isinstance(raw_args, str) else json.dumps(raw_args)
-            parse_error: Optional[str] = None
-            if isinstance(raw_args, str):
-                trimmed = raw_args.strip()
-                if not trimmed:
-                    parse_error = "Malformed JSON arguments: empty or whitespace-only string"
-                    parsed_args = {}
-                else:
-                    parsed_args = _safe_parse_json(trimmed)
-                    if parsed_args is None or not isinstance(parsed_args, dict):
-                        parse_error = f"Malformed JSON arguments: {trimmed[:100]}"
+        # Extract and parse tool calls safely
+        parsed_tool_calls: list[ToolCallPayload] = []
+        raw_tool_calls = getattr(choice.message, "tool_calls", None)
+        if raw_tool_calls:
+            for rtc in raw_tool_calls:
+                tc_id = getattr(rtc, "id", "") or str(uuid.uuid4())
+                fn = getattr(rtc, "function", None)
+                fn_name = getattr(fn, "name", "") if fn else ""
+                raw_args = getattr(fn, "arguments", "{}") if fn else "{}"
+                extra_content = getattr(rtc, "extra_content", None)
+                if not isinstance(extra_content, dict):
+                    extra_content = None
+
+                raw_args_str = raw_args if isinstance(raw_args, str) else json.dumps(raw_args)
+                parse_error: Optional[str] = None
+                if isinstance(raw_args, str):
+                    trimmed = raw_args.strip()
+                    if not trimmed:
+                        parse_error = "Malformed JSON arguments: empty or whitespace-only string"
                         parsed_args = {}
-            elif isinstance(raw_args, dict):
-                parsed_args = raw_args
-            else:
-                parse_error = f"Invalid arguments format of type: {type(raw_args).__name__}"
-                parsed_args = {}
+                    else:
+                        parsed_args = _safe_parse_json(trimmed)
+                        if parsed_args is None or not isinstance(parsed_args, dict):
+                            parse_error = f"Malformed JSON arguments: {trimmed[:100]}"
+                            parsed_args = {}
+                elif isinstance(raw_args, dict):
+                    parsed_args = raw_args
+                else:
+                    parse_error = f"Invalid arguments format of type: {type(raw_args).__name__}"
+                    parsed_args = {}
 
-            parsed_tool_calls.append(
-                ToolCallPayload(
-                    id=tc_id,
-                    name=fn_name,
-                    arguments=parsed_args,
-                    raw_arguments=raw_args_str,
-                    parse_error=parse_error,
-                    extra_content=extra_content,
+                parsed_tool_calls.append(
+                    ToolCallPayload(
+                        id=tc_id,
+                        name=fn_name,
+                        arguments=parsed_args,
+                        raw_arguments=raw_args_str,
+                        parse_error=parse_error,
+                        extra_content=extra_content,
+                    )
                 )
-            )
 
-    raw_message: Optional[dict[str, Any]] = None
-    if hasattr(choice, "message"):
-        model_dump_fn = getattr(choice.message, "model_dump", None)
-        if callable(model_dump_fn):
-            try:
-                dumped = model_dump_fn(exclude_unset=True)
-                if isinstance(dumped, dict):
-                    raw_message = dumped
-            except Exception:
-                raw_message = None
+        raw_message: Optional[dict[str, Any]] = None
+        if hasattr(choice, "message"):
+            model_dump_fn = getattr(choice.message, "model_dump", None)
+            if callable(model_dump_fn):
+                try:
+                    dumped = model_dump_fn(exclude_unset=True)
+                    if isinstance(dumped, dict):
+                        raw_message = dumped
+                except Exception:
+                    raw_message = None
+
+        content_text = choice.message.content or ""
+        gen_span.update(
+            output=(
+                {
+                    "content": content_text,
+                    "tool_calls": [tc.model_dump() for tc in parsed_tool_calls],
+                }
+                if parsed_tool_calls
+                else content_text
+            ),
+            model=req.model,
+            usage_details={
+                "input": prompt_tokens,
+                "output": completion_tokens,
+                "total": total_tokens,
+            },
+            metadata={
+                "finish_reason": finish_reason,
+                "is_truncated": is_truncated,
+                "tool_calls_count": len(parsed_tool_calls),
+                "attempt_count": attempt_stats["attempts"],
+                "fallback_triggered": attempt_stats["fallback_triggered"],
+                "latency_ms": round(latency_ms, 2),
+            },
+        )
 
     log.info(
         f"[{request_id}] LLM call completed in {latency_ms:.0f}ms: "
@@ -556,7 +672,7 @@ async def call_llm(
 
     return LLMResponse(
         request_id=request_id,
-        content=choice.message.content or "",
+        content=content_text,
         finish_reason=finish_reason,
         is_truncated=is_truncated,
         prompt_tokens=prompt_tokens,
