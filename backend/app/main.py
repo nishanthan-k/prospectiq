@@ -28,6 +28,7 @@ from app.llm import (
     close_gemini_client,
     get_gemini_client,
 )
+from app.observability import init_langfuse, shutdown_langfuse
 from app.research import ResearchRequest, ResearchResponse, conduct_research
 
 settings = get_settings()
@@ -35,6 +36,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    init_langfuse()
     get_gemini_client()
     try:
         await sweep_expired_workflow_leases()
@@ -43,6 +45,7 @@ async def lifespan(app: FastAPI):
     yield
     await close_gemini_client()
     await close_db()
+    shutdown_langfuse()
 
 
 app = FastAPI(

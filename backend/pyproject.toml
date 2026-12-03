@@ -26,6 +26,7 @@ dependencies = [
     "asyncpg>=0.29.0",
     "aiosqlite>=0.20.0",
     "alembic>=1.13.3",
+    "langfuse>=3.0.0",
 ]
 
 [project.optional-dependencies]
@@ -43,6 +44,9 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.setuptools.packages.find]
+include = ["app*", "evals*"]
 
 [tool.ruff]
 line-length = 100

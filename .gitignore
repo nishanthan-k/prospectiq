@@ -59,5 +59,6 @@ dist/
 *.swp
 *.swo
 
-# Langfuse / Tracing local logs
+# Langfuse / Tracing local logs & eval artifacts
 .langfuse/
+backend/evals/reports/
