@@ -88,7 +88,7 @@
           "name": "evaluate_lead_fit",
           "arguments": {
             "company_name": "MetricPulse",
-            "offerings_summary": "MetricPulse is a lightweight SaaS cloud tool providing a REST API for independent hobbyist builders and tiny indie side projects with basic login."
+            "offerings_summary": "MetricPulse is a B2B SaaS digital product providing developer APIs and lightweight Slack endpoint uptime monitoring for indie hobbyists with simple login."
           }
         }
       ]

@@ -1,6 +1,8 @@
+import contextvars
 import json
 import urllib.parse
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Optional
@@ -9,6 +11,10 @@ from unittest.mock import patch
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+import app.llm.client as llm_client_mod
+import app.research.extractor as extractor_mod
+import app.research.search as search_mod
+import app.research.security as security_mod
 from app.db import Base, create_db_engine
 from app.research.models import ExtractedPage, SearchResult
 from app.research.security import validate_url
@@ -175,6 +181,88 @@ def _is_valid_url_syntax(url: str) -> bool:
     return bool(parsed.scheme in ("http", "https") and parsed.netloc)
 
 
+@dataclass
+class _SeamState:
+    fake_client: Optional[CassetteAsyncOpenAI]
+    bundle: Optional[PageBundle]
+
+
+_ACTIVE_SEAM: contextvars.ContextVar[Optional[_SeamState]] = contextvars.ContextVar(
+    "prospectiq_eval_seam", default=None
+)
+_PATCH_REF_COUNT = 0
+_ACTIVE_PATCHES: list[Any] = []
+
+
+def _router_get_gemini_client() -> Any:
+    state = _ACTIVE_SEAM.get()
+    if state is not None and state.fake_client is not None:
+        return state.fake_client
+    return _ORIGINAL_GET_GEMINI_CLIENT()
+
+
+async def _router_validate_url_async(
+    url: str, allow_dns_resolution: bool = True
+) -> tuple[bool, Optional[str]]:
+    state = _ACTIVE_SEAM.get()
+    if state is None or state.bundle is None:
+        return await _ORIGINAL_VALIDATE_URL_ASYNC(url, allow_dns_resolution=allow_dns_resolution)
+    is_safe, reason = validate_url(url, allow_dns_resolution=False)
+    if not is_safe:
+        return False, reason
+    norm = _normalize_url(url)
+    if any(_normalize_url(u) == norm for u in state.bundle.unresolvable_urls):
+        return False, "Simulated DNS resolution failure for fixture URL"
+    return True, "ok"
+
+
+async def _router_extract_page(url: str) -> Optional[ExtractedPage]:
+    state = _ACTIVE_SEAM.get()
+    if state is None or state.bundle is None:
+        return await _ORIGINAL_EXTRACT_PAGE(url)
+    if not _is_valid_url_syntax(url):
+        return None
+    is_safe, _ = validate_url(url, allow_dns_resolution=False)
+    if not is_safe:
+        return None
+    norm = _normalize_url(url)
+    if any(_normalize_url(u) == norm for u in state.bundle.failing_urls):
+        return None
+    if any(_normalize_url(u) == norm for u in state.bundle.unresolvable_urls):
+        return None
+    for page_url, page_data in state.bundle.pages.items():
+        if _normalize_url(page_url) == norm:
+            return ExtractedPage(
+                url=page_url,
+                title=page_data.title,
+                content=page_data.content,
+                chunks=list(page_data.chunks),
+                internal_links=list(page_data.internal_links),
+            )
+    return None
+
+
+async def _router_search_company(query: str, max_results: int = 5) -> list[SearchResult]:
+    state = _ACTIVE_SEAM.get()
+    if state is None or state.bundle is None:
+        return await _ORIGINAL_SEARCH_COMPANY(query, max_results=max_results)
+    return [
+        SearchResult(
+            title=sr.title,
+            url=sr.url,
+            snippet=sr.snippet,
+            source=sr.source,
+        )
+        for sr in state.bundle.search_results[:max_results]
+    ]
+
+
+_ORIGINAL_GET_GEMINI_CLIENT = llm_client_mod.get_gemini_client
+_ORIGINAL_VALIDATE_URL_ASYNC = security_mod.validate_url_async
+_ORIGINAL_EXTRACT_PAGE = extractor_mod.extract_page
+_ORIGINAL_SEARCH_COMPANY = search_mod.search_company
+
+
 @asynccontextmanager
 async def offline_eval_seams(
     case: GoldenCase,
@@ -183,11 +271,12 @@ async def offline_eval_seams(
     use_fixtures: bool = True,
 ) -> AsyncIterator[Optional[CassetteAsyncOpenAI]]:
     """
-    Wire offline/fixture seams for golden evaluations:
+    Wire task-isolated ContextVar offline/fixture seams for golden evaluations:
     - Real call_llm(), evidence verification, SSRF syntax checks, and AgentRunner loop execute.
-    - LLM calls route through CassetteAsyncOpenAI when use_fake_llm=True.
-    - Web extraction / search route to local PageBundle while SSRF rules remain enforced.
+    - Concurrent asyncio tasks stay strictly isolated via ContextVar lookup.
     """
+    global _PATCH_REF_COUNT
+
     fake_client: Optional[CassetteAsyncOpenAI] = None
     if use_fake_llm:
         turns = load_cassette(case.suite, case.id)
@@ -195,87 +284,37 @@ async def offline_eval_seams(
 
     bundle = load_page_bundle(case.fixture_id) if use_fixtures else None
 
-    async def _fixture_validate_url_async(
-        url: str, allow_dns_resolution: bool = True
-    ) -> tuple[bool, Optional[str]]:
-        del allow_dns_resolution
-        # Enforce all non-DNS SSRF protections cleanly offline
-        is_safe, reason = validate_url(url, allow_dns_resolution=False)
-        if not is_safe:
-            return False, reason
-        if bundle is not None:
-            norm = _normalize_url(url)
-            if any(_normalize_url(u) == norm for u in bundle.unresolvable_urls):
-                return False, "Simulated DNS resolution failure for fixture URL"
-        return True, "ok"
-
-    async def _fixture_extract_page(url: str) -> Optional[ExtractedPage]:
-        if not _is_valid_url_syntax(url):
-            return None
-        is_safe, _ = validate_url(url, allow_dns_resolution=False)
-        if not is_safe:
-            return None
-        if bundle is None:
-            return None
-        norm = _normalize_url(url)
-        if any(_normalize_url(u) == norm for u in bundle.failing_urls):
-            return None
-        if any(_normalize_url(u) == norm for u in bundle.unresolvable_urls):
-            return None
-        for page_url, page_data in bundle.pages.items():
-            if _normalize_url(page_url) == norm:
-                return ExtractedPage(
-                    url=page_url,
-                    title=page_data.title,
-                    content=page_data.content,
-                    chunks=list(page_data.chunks),
-                    internal_links=list(page_data.internal_links),
-                )
-        return None
-
-    async def _fixture_search_company(query: str, max_results: int = 5) -> list[SearchResult]:
-        del query
-        if bundle is None:
-            return []
-        return [
-            SearchResult(
-                title=sr.title,
-                url=sr.url,
-                snippet=sr.snippet,
-                source=sr.source,
-            )
-            for sr in bundle.search_results[:max_results]
-        ]
-
-    patches: list[Any] = []
-    if fake_client is not None:
-        patches.append(patch("app.llm.client.get_gemini_client", return_value=fake_client))
-    if use_fixtures:
-        patches.extend(
+    if _PATCH_REF_COUNT == 0:
+        _ACTIVE_PATCHES.extend(
             [
+                patch("app.llm.client.get_gemini_client", side_effect=_router_get_gemini_client),
                 patch(
                     "app.research.service.validate_url_async",
-                    side_effect=_fixture_validate_url_async,
+                    side_effect=_router_validate_url_async,
                 ),
-                patch("app.research.service.extract_page", side_effect=_fixture_extract_page),
-                patch("app.research.service.search_company", side_effect=_fixture_search_company),
-                patch(
-                    "app.agent.tools.definitions.extract_page", side_effect=_fixture_extract_page
-                ),
+                patch("app.research.service.extract_page", side_effect=_router_extract_page),
+                patch("app.research.service.search_company", side_effect=_router_search_company),
+                patch("app.agent.tools.definitions.extract_page", side_effect=_router_extract_page),
                 patch(
                     "app.agent.tools.definitions.search_company",
-                    side_effect=_fixture_search_company,
+                    side_effect=_router_search_company,
                 ),
             ]
         )
+        for p in _ACTIVE_PATCHES:
+            p.start()
+    _PATCH_REF_COUNT += 1
 
-    for p in patches:
-        p.start()
+    tok = _ACTIVE_SEAM.set(_SeamState(fake_client=fake_client, bundle=bundle))
     try:
         yield fake_client
     finally:
-        for p in reversed(patches):
-            p.stop()
+        _ACTIVE_SEAM.reset(tok)
+        _PATCH_REF_COUNT -= 1
+        if _PATCH_REF_COUNT == 0:
+            for p in reversed(_ACTIVE_PATCHES):
+                p.stop()
+            _ACTIVE_PATCHES.clear()
 
 
 @asynccontextmanager
