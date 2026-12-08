@@ -19,7 +19,14 @@ from app.core.logger import log
 from app.db.models import Task, TaskStep, ToolExecution
 from app.db.repositories import SessionRepository, TaskRepository
 from app.llm import LLMRequest, LLMResponse, ToolCallPayload, call_llm
-from app.observability import bind_trace_attributes, observe_span, seed_trace_id
+from app.observability import (
+    bind_trace_attributes,
+    emit_alert,
+    observe_agent_run,
+    observe_span,
+    observe_tool_call,
+    seed_trace_id,
+)
 
 settings = get_settings()
 
@@ -618,6 +625,19 @@ class AgentRunner:
             if crash_exc is not None:
                 if first_crash is None:
                     first_crash = crash_exc
+                observe_tool_call(tc.name, "unknown")
+                emit_alert(
+                    severity="CRITICAL",
+                    category="unknown_tool",
+                    title="Tool crashed into UNKNOWN state",
+                    message=f"Tool '{tc.name}' on task '{active_task_id}' crashed and requires inspection.",
+                    dedupe_key=f"{active_task_id}:{tc.name}",
+                    details={
+                        "task_id": active_task_id,
+                        "tool_name": tc.name,
+                        "error": str(crash_exc)[:300],
+                    },
+                )
                 if task_repo is not None and exec_row is not None:
                     await task_repo.fail_tool_execution(
                         exec_row.id,
@@ -648,6 +668,7 @@ class AgentRunner:
 
             assert out is not None
             is_err = not out.success
+            observe_tool_call(tc.name, "success" if out.success else "failed")
             output_payload = out.data if out.success else {"error": out.error}
 
             if task_repo is not None and exec_row is not None:
@@ -1245,6 +1266,7 @@ class AgentRunner:
                         "total_tokens": result.total_tokens,
                     },
                 )
+                observe_agent_run(result.status)
                 return result
 
     async def resume(
@@ -1548,7 +1570,7 @@ class AgentRunner:
             f"(prior_tokens={total_tokens}, allow_write_tools={effective_allow_write})"
         )
 
-        return await self._execute_react_loop(
+        resumed = await self._execute_react_loop(
             messages=messages,
             start_step=start_step,
             effective_max_steps=effective_max_steps,
@@ -1568,3 +1590,5 @@ class AgentRunner:
             effective_worker_id=effective_worker_id,
             req_id=req_id,
         )
+        observe_agent_run(resumed.status)
+        return resumed

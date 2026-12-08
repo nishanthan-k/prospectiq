@@ -29,7 +29,15 @@ from app.core.config import get_settings
 from app.core.json_utils import _safe_parse_json
 from app.core.logger import log
 from app.llm.prompts import SALES_ASSISTANT_SYSTEM_PROMPT
-from app.observability import observe_span, seed_trace_id, start_manual_generation
+from app.observability import (
+    emit_alert,
+    observe_llm_fallback,
+    observe_llm_request,
+    observe_llm_tokens,
+    observe_span,
+    seed_trace_id,
+    start_manual_generation,
+)
 
 settings = get_settings()
 
@@ -364,6 +372,15 @@ async def _execute_create(
         log.error(
             f"[{request_id}] LLM call timed out after {latency_ms:.0f}ms (limit={timeout_seconds}s)"
         )
+        observe_llm_request(req.model, "timeout")
+        emit_alert(
+            severity="WARNING",
+            category="llm_timeout",
+            title="LLM request timed out",
+            message=f"LLM request {request_id} on {req.model} timed out after {timeout_seconds}s.",
+            dedupe_key=req.model,
+            details={"request_id": request_id, "model": req.model, "timeout_s": timeout_seconds},
+        )
         raise LLMTimeoutError(request_id, timeout_seconds) from exc
     except Exception as exc:
         err_str = str(exc).lower()
@@ -372,9 +389,19 @@ async def _execute_create(
             and req.model == settings.default_model
             and settings.fast_model != settings.default_model
         ):
+            from_model = req.model
             log.warning(
-                f"[{request_id}] Model {req.model} exceeded token limit ({exc}). "
+                f"[{request_id}] Model {from_model} exceeded token limit ({exc}). "
                 f"Automatically falling back to fast model '{settings.fast_model}'"
+            )
+            observe_llm_fallback(from_model, settings.fast_model)
+            emit_alert(
+                severity="WARNING",
+                category="llm_fallback",
+                title="Automatic model fallback triggered",
+                message=f"Request {request_id} fell back from {from_model} to {settings.fast_model}.",
+                dedupe_key=f"{from_model}->{settings.fast_model}",
+                details={"request_id": request_id, "from": from_model, "to": settings.fast_model},
             )
             if attempt_stats is not None:
                 attempt_stats["fallback_triggered"] = True
@@ -392,6 +419,15 @@ async def _execute_create(
             )
         latency_ms = (time.perf_counter() - start_time) * 1000.0
         log.error(f"[{request_id}] LLM call failed after {latency_ms:.0f}ms: {exc}")
+        observe_llm_request(req.model, "error")
+        emit_alert(
+            severity="ERROR",
+            category="llm_failure",
+            title="LLM request failed",
+            message=f"LLM request {request_id} on {req.model} failed: {exc}",
+            dedupe_key=req.model,
+            details={"request_id": request_id, "model": req.model, "error": str(exc)[:300]},
+        )
         raise
 
 
@@ -489,6 +525,8 @@ async def call_llm(
 
                 latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
                 is_truncated = finish_reason == "length"
+                observe_llm_request(req.model, "success")
+                observe_llm_tokens(req.model, prompt_tokens, completion_tokens)
                 log.info(
                     f"[{request_id}] LLM stream completed in {latency_ms:.0f}ms: "
                     f"tokens={total_tokens} (prompt={prompt_tokens}, completion={completion_tokens}), "
@@ -508,6 +546,15 @@ async def call_llm(
                 latency_ms = (time.perf_counter() - start_time) * 1000.0
                 stream_error = f"LLM request [{request_id}] timed out after {timeout_seconds}s"
                 log.error(f"[{request_id}] LLM stream timed out after {latency_ms:.0f}ms")
+                observe_llm_request(req.model, "timeout")
+                emit_alert(
+                    severity="WARNING",
+                    category="llm_timeout",
+                    title="LLM stream timed out",
+                    message=stream_error,
+                    dedupe_key=req.model,
+                    details={"request_id": request_id, "model": req.model},
+                )
                 err_payload = {
                     "request_id": request_id,
                     "detail": stream_error,
@@ -517,6 +564,15 @@ async def call_llm(
                 latency_ms = (time.perf_counter() - start_time) * 1000.0
                 stream_error = str(exc)
                 log.error(f"[{request_id}] LLM stream failed after {latency_ms:.0f}ms: {exc}")
+                observe_llm_request(req.model, "error")
+                emit_alert(
+                    severity="ERROR",
+                    category="llm_failure",
+                    title="LLM stream failed",
+                    message=f"LLM stream {request_id} on {req.model} failed: {exc}",
+                    dedupe_key=req.model,
+                    details={"request_id": request_id, "model": req.model},
+                )
                 yield f"event: error\ndata: {json.dumps({'request_id': request_id, 'detail': str(exc)})}\n\n"
             finally:
                 close_fn = getattr(response, "close", None)
@@ -663,6 +719,8 @@ async def call_llm(
             },
         )
 
+    observe_llm_request(req.model, "success")
+    observe_llm_tokens(req.model, prompt_tokens, completion_tokens)
     log.info(
         f"[{request_id}] LLM call completed in {latency_ms:.0f}ms: "
         f"tokens={total_tokens} (prompt={prompt_tokens}, completion={completion_tokens}), "

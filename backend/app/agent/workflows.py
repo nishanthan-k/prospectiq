@@ -21,7 +21,14 @@ from app.db import (
     ToolExecution,
     get_session_factory,
 )
-from app.observability import bind_trace_attributes, emit_score, observe_span, seed_trace_id
+from app.observability import (
+    bind_trace_attributes,
+    emit_alert,
+    emit_score,
+    observe_outreach_dispatch,
+    observe_span,
+    seed_trace_id,
+)
 
 
 class WorkflowNotFoundError(Exception):
@@ -174,12 +181,22 @@ async def _dispatch_approved_send_email(
                 "deduplicated": True,
             }
             await t_repo.complete_tool_execution(exec_row.id, payload, latency_ms=0.0)
+            observe_outreach_dispatch("deduplicated")
             disp_span.update(output={"deduplicated": True, "status": "ALREADY_SENT"})
             return False, payload, None
 
         if state == "IN_FLIGHT_UNKNOWN":
             err = "OutreachDispatch is already in SENDING state from an earlier crash; requires reconciliation."
             await t_repo.fail_tool_execution(exec_row.id, err, latency_ms=0.0, status="UNKNOWN")
+            observe_outreach_dispatch("unknown")
+            emit_alert(
+                severity="CRITICAL",
+                category="unknown_tool",
+                title="Outreach dispatch stuck in SENDING state",
+                message=err,
+                dedupe_key=exec_row.idempotency_key,
+                details={"task_id": task.id, "tool_execution_id": exec_row.id},
+            )
             disp_span.update(output={"status": "IN_FLIGHT_UNKNOWN"})
             return True, {"error": err}, err
 
@@ -196,6 +213,19 @@ async def _dispatch_approved_send_email(
             )
         except BaseException as exc:
             dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            observe_outreach_dispatch("unknown")
+            emit_alert(
+                severity="CRITICAL",
+                category="unknown_tool",
+                title="Outreach dispatch interrupted in-flight",
+                message=f"send_outreach_email crashed for task {task.id}; manual reconciliation required.",
+                dedupe_key=exec_row.id,
+                details={
+                    "task_id": task.id,
+                    "tool_execution_id": exec_row.id,
+                    "error": str(exc)[:300],
+                },
+            )
             await t_repo.fail_tool_execution(
                 exec_row.id, error_message=str(exc), latency_ms=dur_ms, status="UNKNOWN"
             )
@@ -220,6 +250,7 @@ async def _dispatch_approved_send_email(
                 sent_at=sent_dt,
             )
             await t_repo.complete_tool_execution(exec_row.id, payload, latency_ms=dur_ms)
+            observe_outreach_dispatch("sent")
             disp_span.update(
                 output={
                     "deduplicated": False,
@@ -232,6 +263,15 @@ async def _dispatch_approved_send_email(
         err_msg = out.error or "Outreach dispatch failed"
         await t_repo.fail_outreach_dispatch(dispatch.id, err_msg)
         await t_repo.fail_tool_execution(exec_row.id, err_msg, latency_ms=dur_ms, status="FAILED")
+        observe_outreach_dispatch("failed")
+        emit_alert(
+            severity="ERROR",
+            category="outreach_dispatch_failed",
+            title="Approved outreach dispatch failed",
+            message=f"Task {task.id} outreach dispatch failed: {err_msg}",
+            dedupe_key=task.id,
+            details={"task_id": task.id, "tool_execution_id": exec_row.id, "error": err_msg[:300]},
+        )
         disp_span.update(level="ERROR", status_message=err_msg)
         return False, {"error": err_msg}, err_msg
 

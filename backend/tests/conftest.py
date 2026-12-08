@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.core.rate_limit import reset_rate_limiters
 from app.db import Base, create_db_engine, get_db
 from app.main import app
+from app.observability import reset_alerts
 
 
 @pytest.fixture(autouse=True)
@@ -16,9 +17,11 @@ def _level7_test_env(monkeypatch):
     monkeypatch.setenv("OPS_WATCHDOG_INTERVAL_SECONDS", "0")
     get_settings.cache_clear()
     reset_rate_limiters()
+    reset_alerts()
     yield
     get_settings.cache_clear()
     reset_rate_limiters()
+    reset_alerts()
 
 
 @pytest_asyncio.fixture
