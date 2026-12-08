@@ -136,7 +136,7 @@ async def test_extract_page_handles_http_errors():
     transport = httpx.MockTransport(lambda req: httpx.Response(404))
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://example.com/notfound", client=client)
     assert page is None
 
@@ -150,7 +150,7 @@ async def test_extract_page_skips_non_html():
     )
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://example.com/file.pdf", client=client)
     assert page is None
 
@@ -177,7 +177,7 @@ async def test_extract_page_rejects_redirect_to_internal_address():
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle_request))
 
-    with patch("app.research.extractor.validate_url") as mock_val:
+    with patch("app.research.extractor.validate_url_async") as mock_val:
         mock_val.side_effect = [(True, None), (False, "Disallowed loopback IP")]
         page = await extract_page("https://public-site.com/redirect", client=client)
 
@@ -195,7 +195,7 @@ async def test_extract_page_response_below_size_limit():
     )
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://example.com", client=client, max_bytes=500)
 
     assert page is not None
@@ -212,7 +212,7 @@ async def test_extract_page_response_exactly_at_size_limit():
     )
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://example.com", client=client, max_bytes=limit)
 
     assert page is not None
@@ -228,7 +228,7 @@ async def test_extract_page_response_exceeding_size_limit():
     )
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://example.com", client=client, max_bytes=30)
 
     assert page is None
@@ -248,7 +248,7 @@ async def test_extract_page_missing_content_length_exceeding_limit():
     )
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         # Limit is 25 bytes; chunk 1 + chunk 2 = 30 bytes > 25
         page = await extract_page("https://example.com", client=client, max_bytes=25)
 
@@ -269,7 +269,7 @@ async def test_extract_page_incorrect_content_length_exceeding_limit():
     )
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://example.com", client=client, max_bytes=100)
 
     assert page is None
@@ -283,7 +283,7 @@ async def test_extract_page_empty_response():
     )
     client = httpx.AsyncClient(transport=transport)
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://example.com", client=client)
 
     assert page is not None
@@ -305,7 +305,7 @@ async def test_extract_page_valid_redirect_followed():
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle_request))
 
-    with patch("app.research.extractor.validate_url", return_value=(True, None)):
+    with patch("app.research.extractor.validate_url_async", return_value=(True, None)):
         page = await extract_page("https://public-site.com/redirect", client=client)
 
     assert page is not None
