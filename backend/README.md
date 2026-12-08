@@ -151,3 +151,48 @@ _`company_name` is mandatory. `domain` and `summary` (existing CRM notes/context
   "latency_ms": 520.1
 }
 ```
+
+---
+
+## Production Hardening & Operations (Level 7)
+
+### Health & Readiness Probes
+
+- `GET /health` — Liveness probe returning `200 OK` without DB I/O.
+- `GET /ready` — Readiness probe running a 2-second bounded `SELECT 1` DB check (`200 OK` or `503 Service Unavailable`).
+
+### Authentication, 4-Tier RBAC & Multi-Tenant Isolation
+
+Set `AUTH_ENABLED=true` to require either `X-API-Key` (bootstrap JSON keys via `PROSPECTIQ_API_KEYS` or database-managed `piq_*` keys via `/api/auth/keys`) or `Authorization: Bearer <JWT>` (`HS256`/`RS256`).
+
+- **Roles:** `viewer` (read sessions/tasks/approvals) `< operator` (create/run agents/sessions/cancel/resume) `< reviewer` (approve/reject/reconcile) `< admin` (manage keys `/api/auth/keys`, `/api/ops/*`, `/api/workflows/sweep-leases`).
+- **Tenant Isolation:** Authenticated queries enforce `tenant_id` scoping (`404` on cross-tenant resource IDs). Human approval actions record the authenticated `principal_id` as `approved_by`.
+- **Fail-Closed Validation:** `ENVIRONMENT=staging` or `ENVIRONMENT=production` requires `AUTH_ENABLED=true`, valid JWT/bootstrap verifiers, a real `GEMINI_API_KEY`, and disables Swagger/OpenAPI docs unless `ENABLE_API_DOCS=true`.
+
+### Metrics, Alerting & Periodic Watchdog
+
+- `GET /metrics` — Prometheus exposition endpoint (use `METRICS_TOKEN` Bearer auth to allow DB-free scraping even during Postgres outages).
+- `GET /api/ops/status` & `GET /api/ops/alerts` — Admin endpoints exposing HITL backlog, stale approval SLA breaches (`APPROVAL_SLA_SECONDS`), unresolved `UNKNOWN` tools, and deduplicated operational alerts (log + optional `ALERT_WEBHOOK_URL`).
+- Background watchdog runs every `OPS_WATCHDOG_INTERVAL_SECONDS` (coordinated via PostgreSQL `pg_try_advisory_xact_lock`).
+
+### Docker Compose Deployment
+
+From the repository root:
+
+```bash
+# Start Postgres, run Alembic migrations, and start the non-root API container
+docker compose up --build
+
+# Include Prometheus monitoring profile
+docker compose --profile monitoring up --build
+```
+
+### Verification & Regression Gates
+
+```bash
+# Inside backend/
+uv run ruff check app tests evals
+uv run pytest -q
+TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/prospectiq uv run pytest -q tests/test_postgres_integration.py
+uv run python -m evals.runner --compare-baseline evals/baselines/v1_baseline.json --fail-on-regression
+```
