@@ -1,9 +1,24 @@
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import get_settings
+from app.core.rate_limit import reset_rate_limiters
 from app.db import Base, create_db_engine, get_db
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _level7_test_env(monkeypatch):
+    """Default tests to isolated dev-bypass settings and reset rate limiters per test."""
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    monkeypatch.setenv("OPS_WATCHDOG_INTERVAL_SECONDS", "0")
+    get_settings.cache_clear()
+    reset_rate_limiters()
+    yield
+    get_settings.cache_clear()
+    reset_rate_limiters()
 
 
 @pytest_asyncio.fixture
