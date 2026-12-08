@@ -23,6 +23,21 @@ def register_http_metrics_hook(hook: Optional[MetricsHook]) -> None:
     _http_metrics_hook = hook
 
 
+def _resolve_route_template(scope: Scope) -> str:
+    route = scope.get("route")
+    route_path = getattr(route, "path", None) if route is not None else None
+    if not route_path:
+        return "unmatched"
+    route_str = str(route_path)
+    raw_path = str(scope.get("path", "") or "")
+    raw_segs = [s for s in raw_path.split("/") if s]
+    route_segs = [s for s in route_str.split("/") if s]
+    if len(raw_segs) > len(route_segs) and route_segs:
+        prefix_segs = raw_segs[: len(raw_segs) - len(route_segs)]
+        return "/" + "/".join([*prefix_segs, *route_segs])
+    return route_str
+
+
 def _sanitize_request_id(raw: Optional[str]) -> str:
     if raw:
         candidate = raw.strip()
@@ -81,9 +96,7 @@ class RequestCorrelationMiddleware:
                 await self.app(scope, receive, _send_wrapper)
         finally:
             if _http_metrics_hook is not None:
-                route = scope.get("route")
-                route_path = getattr(route, "path", None) if route is not None else None
-                template = str(route_path) if route_path else "unmatched"
+                template = _resolve_route_template(scope)
                 method = str(scope.get("method", "GET"))
                 duration_s = max(0.0, time.perf_counter() - t0)
                 _http_metrics_hook(method, template, status_code, duration_s)

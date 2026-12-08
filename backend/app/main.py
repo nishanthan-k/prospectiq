@@ -1,11 +1,15 @@
+import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
 
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent import (
     AgentInvestigateRequest,
@@ -22,6 +26,7 @@ from app.agent import (
 from app.api import (
     auth_router,
     health_router,
+    ops_router,
     sessions_router,
     tasks_router,
     workflows_router,
@@ -35,7 +40,7 @@ from app.core.middleware import (
     SecurityHeadersMiddleware,
 )
 from app.core.rate_limit import rate_limit
-from app.db import close_db, get_db
+from app.db import Session, Task, ToolExecution, close_db, get_db, get_session_factory
 from app.llm import (
     LLMRequest,
     LLMTimeoutError,
@@ -43,22 +48,182 @@ from app.llm import (
     close_gemini_client,
     get_gemini_client,
 )
-from app.observability import init_langfuse, shutdown_langfuse
+from app.observability import (
+    emit_alert,
+    init_langfuse,
+    set_workflow_backlog_gauges,
+    shutdown_alerts,
+    shutdown_langfuse,
+    wire_observability_hooks,
+)
 from app.research import ResearchRequest, ResearchResponse, conduct_research
+
+_WATCHDOG_ADVISORY_LOCK_ID = 707001
+
+
+async def run_ops_watchdog_tick(
+    *,
+    session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+) -> dict[str, Any]:
+    """
+    Execute a single periodic lease-sweep and SLA/backlog watchdog pass.
+    Uses `pg_try_advisory_xact_lock` on PostgreSQL so only one replica triggers alerts per interval.
+    """
+    cfg = get_settings()
+    factory = session_factory or get_session_factory()
+    async with factory() as session:
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            locked = await session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
+                {"lock_id": _WATCHDOG_ADVISORY_LOCK_ID},
+            )
+            if not locked:
+                return {"skipped_advisory_lock": True}
+
+        sweep_summary = await sweep_expired_workflow_leases(db=session)
+        unknown_flagged = int(sweep_summary.get("unknown_tools_flagged", 0))
+        if unknown_flagged > 0:
+            emit_alert(
+                severity="CRITICAL",
+                category="unknown_tool",
+                title="Orphaned non-idempotent tools flagged during lease sweep",
+                message=(
+                    f"Lease sweep flagged {unknown_flagged} non-idempotent tool execution(s) as UNKNOWN."
+                ),
+                dedupe_key="watchdog_unknown_flagged",
+                details=sweep_summary,
+            )
+
+        now = datetime.now(timezone.utc)
+        sla_cutoff = now - timedelta(seconds=cfg.approval_sla_seconds)
+
+        pending_approvals = int(
+            (
+                await session.scalar(
+                    select(func.count(ToolExecution.id))
+                    .join(Task, Task.id == ToolExecution.task_id)
+                    .join(Session, Session.id == Task.session_id)
+                    .where(
+                        Session.is_deleted.is_(False),
+                        Task.status == "WAITING_FOR_APPROVAL",
+                        ToolExecution.approval_status == "PENDING",
+                    )
+                )
+            )
+            or 0
+        )
+
+        stale_approvals = int(
+            (
+                await session.scalar(
+                    select(func.count(ToolExecution.id))
+                    .join(Task, Task.id == ToolExecution.task_id)
+                    .join(Session, Session.id == Task.session_id)
+                    .where(
+                        Session.is_deleted.is_(False),
+                        Task.status == "WAITING_FOR_APPROVAL",
+                        ToolExecution.approval_status == "PENDING",
+                        ToolExecution.created_at <= sla_cutoff,
+                    )
+                )
+            )
+            or 0
+        )
+
+        unknown_tools = int(
+            (
+                await session.scalar(
+                    select(func.count(ToolExecution.id))
+                    .join(Task, Task.id == ToolExecution.task_id)
+                    .join(Session, Session.id == Task.session_id)
+                    .where(
+                        Session.is_deleted.is_(False),
+                        ToolExecution.is_idempotent.is_(False),
+                        ToolExecution.status == "UNKNOWN",
+                    )
+                )
+            )
+            or 0
+        )
+
+        set_workflow_backlog_gauges(
+            pending_approvals=pending_approvals,
+            unknown_tools=unknown_tools,
+        )
+
+        if stale_approvals > 0:
+            emit_alert(
+                severity="WARNING",
+                category="approval_sla_breached",
+                title="Pending human approvals exceeded SLA",
+                message=(
+                    f"{stale_approvals} pending HITL approval(s) have waited longer than "
+                    f"{cfg.approval_sla_seconds}s."
+                ),
+                dedupe_key="watchdog_stale_approvals",
+                details={
+                    "stale_pending_approvals": stale_approvals,
+                    "pending_approvals": pending_approvals,
+                    "sla_seconds": cfg.approval_sla_seconds,
+                },
+            )
+
+        return {
+            "skipped_advisory_lock": False,
+            "interrupted_tasks": len(sweep_summary.get("interrupted_task_ids", [])),
+            "unknown_tools_flagged": unknown_flagged,
+            "pending_approvals": pending_approvals,
+            "stale_pending_approvals": stale_approvals,
+            "unknown_tools": unknown_tools,
+        }
+
+
+async def _ops_watchdog_loop(stop_event: asyncio.Event, interval_seconds: int) -> None:
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+            break
+        except asyncio.TimeoutError:
+            pass
+        try:
+            await run_ops_watchdog_tick()
+        except Exception as exc:
+            log.warning(f"Periodic ops watchdog tick failed: {exc}")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    wire_observability_hooks()
     init_langfuse()
     get_gemini_client()
     try:
         await sweep_expired_workflow_leases()
     except Exception as exc:
         log.warning(f"Startup lease sweep skipped (DB unavailable or uninitialized): {exc}")
-    yield
-    await close_gemini_client()
-    await close_db()
-    shutdown_langfuse()
+
+    cfg = get_settings()
+    stop_event = asyncio.Event()
+    watchdog_task: Optional[asyncio.Task[None]] = None
+    if cfg.ops_watchdog_interval_seconds > 0:
+        watchdog_task = asyncio.create_task(
+            _ops_watchdog_loop(stop_event, cfg.ops_watchdog_interval_seconds)
+        )
+
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if watchdog_task is not None:
+            watchdog_task.cancel()
+            try:
+                await watchdog_task
+            except asyncio.CancelledError:
+                pass
+        await close_gemini_client()
+        await close_db()
+        await shutdown_alerts()
+        shutdown_langfuse()
 
 
 api_router = APIRouter(prefix="/api")
@@ -165,6 +330,7 @@ async def agent_run(
 def create_app() -> FastAPI:
     """Construct and configure the FastAPI application from dynamic settings."""
     cfg = get_settings()
+    wire_observability_hooks()
     docs_url = "/docs" if cfg.docs_enabled else None
     redoc_url = "/redoc" if cfg.docs_enabled else None
     openapi_url = "/openapi.json" if cfg.docs_enabled else None
@@ -203,6 +369,7 @@ def create_app() -> FastAPI:
 
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(ops_router)
     application.include_router(api_router)
 
     application.add_middleware(
