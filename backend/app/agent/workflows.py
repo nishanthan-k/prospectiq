@@ -29,14 +29,20 @@ class WorkflowNotFoundError(Exception):
 
 
 async def _get_active_task_and_company(
-    db: AsyncSession, task_id: str
+    db: AsyncSession,
+    task_id: str,
+    tenant_id: Optional[str] = None,
 ) -> tuple[Task, Optional[str]]:
     t_repo = TaskRepository(db)
     s_repo = SessionRepository(db)
     task = await t_repo.get_task(task_id)
     if task is None:
         raise WorkflowNotFoundError(f"Task '{task_id}' not found")
-    sess = await s_repo.get_session(task.session_id, include_deleted=False)
+    sess = await s_repo.get_session(
+        task.session_id,
+        include_deleted=False,
+        tenant_id=tenant_id,
+    )
     if sess is None:
         raise WorkflowNotFoundError(f"Task '{task_id}' not found")
     return task, sess.company_name
@@ -47,13 +53,14 @@ async def _claim_for_approval_decision(
     task_id: str,
     tool_execution_id: str,
     worker_id: str,
+    tenant_id: Optional[str] = None,
 ) -> tuple[Task, ToolExecution, Optional[str]]:
     """
     Atomically claim a WAITING_FOR_APPROVAL task and perform post-claim TOCTOU verification
     on the target ToolExecution. Releases the claim if verification fails.
     """
     t_repo = TaskRepository(db)
-    _, company_name = await _get_active_task_and_company(db, task_id)
+    _, company_name = await _get_active_task_and_company(db, task_id, tenant_id=tenant_id)
 
     exec_row = await t_repo.get_tool_execution(tool_execution_id)
     if exec_row is None or exec_row.task_id != task_id:
@@ -238,6 +245,7 @@ async def approve_tool_execution(
     reason: Optional[str] = None,
     modified_arguments: Optional[dict[str, Any]] = None,
     worker_id: Optional[str] = None,
+    tenant_id: Optional[str] = None,
     registry: Optional[ToolRegistry] = None,
     runner: Optional[AgentRunner] = None,
 ) -> AgentRunResponse:
@@ -251,10 +259,11 @@ async def approve_tool_execution(
     t_repo = TaskRepository(db)
     trace_id = seed_trace_id(task_id)
 
+    await _get_active_task_and_company(db, task_id, tenant_id=tenant_id)
+
     # 1. Pre-claim schema validation of modified_arguments (422 before mutating state)
     preview_exec = await t_repo.get_tool_execution(tool_execution_id)
     if preview_exec is None or preview_exec.task_id != task_id:
-        await _get_active_task_and_company(db, task_id)
         raise WorkflowNotFoundError(
             f"ToolExecution '{tool_execution_id}' not found on task '{task_id}'"
         )
@@ -273,7 +282,7 @@ async def approve_tool_execution(
 
     # 2. Atomic claim + post-claim TOCTOU verification
     task, exec_row, company_name = await _claim_for_approval_decision(
-        db, task_id, tool_execution_id, effective_worker
+        db, task_id, tool_execution_id, effective_worker, tenant_id=tenant_id
     )
 
     with bind_trace_attributes(session_id=task.session_id, tags=["workflow", "approve"]):
@@ -410,6 +419,7 @@ async def reject_tool_execution(
     reviewer: Optional[str] = None,
     reason: str = "Rejected by reviewer",
     worker_id: Optional[str] = None,
+    tenant_id: Optional[str] = None,
     registry: Optional[ToolRegistry] = None,
     runner: Optional[AgentRunner] = None,
 ) -> AgentRunResponse:
@@ -424,7 +434,7 @@ async def reject_tool_execution(
     trace_id = seed_trace_id(task_id)
 
     task, exec_row, company_name = await _claim_for_approval_decision(
-        db, task_id, tool_execution_id, effective_worker
+        db, task_id, tool_execution_id, effective_worker, tenant_id=tenant_id
     )
 
     with bind_trace_attributes(session_id=task.session_id, tags=["workflow", "reject"]):
@@ -513,6 +523,7 @@ async def resume_interrupted_task(
     db: AsyncSession,
     task_id: str,
     worker_id: Optional[str] = None,
+    tenant_id: Optional[str] = None,
     registry: Optional[ToolRegistry] = None,
     runner: Optional[AgentRunner] = None,
 ) -> AgentRunResponse:
@@ -523,7 +534,7 @@ async def resume_interrupted_task(
     t_repo = TaskRepository(db)
     trace_id = seed_trace_id(task_id)
 
-    _, company_name = await _get_active_task_and_company(db, task_id)
+    _, company_name = await _get_active_task_and_company(db, task_id, tenant_id=tenant_id)
     claimed = await t_repo.claim_task_for_resume(task_id, locked_by=effective_worker)
     if claimed is None:
         raise WorkflowNotFoundError(f"Task '{task_id}' not found")
@@ -562,6 +573,7 @@ async def reconcile_unknown_tool(
     note: str,
     external_id: Optional[str] = None,
     worker_id: Optional[str] = None,
+    tenant_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Resolve an UNKNOWN non-idempotent ToolExecution (and any SENDING OutreachDispatch),
@@ -571,7 +583,7 @@ async def reconcile_unknown_tool(
     t_repo = TaskRepository(db)
     trace_id = seed_trace_id(task_id)
 
-    task_before, _ = await _get_active_task_and_company(db, task_id)
+    task_before, _ = await _get_active_task_and_company(db, task_id, tenant_id=tenant_id)
     prev_status = task_before.status
 
     exec_row = await t_repo.get_tool_execution(tool_execution_id)
@@ -682,10 +694,14 @@ async def reconcile_unknown_tool(
 
 
 async def cancel_workflow_task(
-    *, db: AsyncSession, task_id: str, reason: Optional[str] = None
+    *,
+    db: AsyncSession,
+    task_id: str,
+    reason: Optional[str] = None,
+    tenant_id: Optional[str] = None,
 ) -> Task:
     """Cancel a WAITING_FOR_APPROVAL or INTERRUPTED task cleanly."""
-    task, _ = await _get_active_task_and_company(db, task_id)
+    task, _ = await _get_active_task_and_company(db, task_id, tenant_id=tenant_id)
     trace_id = seed_trace_id(task_id)
     with bind_trace_attributes(session_id=task.session_id, tags=["workflow", "cancel"]):
         async with observe_span(

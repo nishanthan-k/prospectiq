@@ -2,7 +2,7 @@ import hashlib
 import math
 import time
 from collections import deque
-from typing import Awaitable, Callable, Optional
+from typing import Any, Callable, Optional
 
 from fastapi import Depends, HTTPException, Request
 
@@ -105,7 +105,7 @@ def _derive_rate_limit_key(request: Request, scope_name: str) -> str:
 
 def rate_limit(
     scope_name: str, *, tier: str = "standard", limit_per_minute: Optional[int] = None
-) -> Callable[[Request], Awaitable[None]]:
+) -> Any:
     """
     FastAPI dependency enforcing dynamic per-caller sliding-window rate limits.
     Supports `tier="expensive"` (LLM/agent calls) and `tier="standard"` (CRUD/HITL reads).

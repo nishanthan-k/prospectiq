@@ -322,7 +322,13 @@ def _emit_agent_run_scores(
 
 
 async def investigate_company(
-    request: AgentInvestigateRequest, db: Optional[AsyncSession] = None
+    request: AgentInvestigateRequest,
+    db: Optional[AsyncSession] = None,
+    *,
+    tenant_id: Optional[str] = None,
+    create_tenant_id: str = "default",
+    created_by: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> AgentInvestigateResponse:
     """
     Dedicated endpoint service for investigating target company offerings, business model,
@@ -350,6 +356,10 @@ async def investigate_company(
         request_id=request_id,
         db=db,
         session_id=request.session_id,
+        tenant_id=tenant_id,
+        create_tenant_id=create_tenant_id,
+        created_by=created_by,
+        user_id=user_id,
     )
 
     citations = _extract_citations(result.final_answer, result.tool_calls)
@@ -381,7 +391,13 @@ async def investigate_company(
 
 
 async def qualify_company(
-    request: AgentQualifyRequest, db: Optional[AsyncSession] = None
+    request: AgentQualifyRequest,
+    db: Optional[AsyncSession] = None,
+    *,
+    tenant_id: Optional[str] = None,
+    create_tenant_id: str = "default",
+    created_by: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> AgentQualifyResponse:
     """
     Dedicated endpoint service for qualifying a target company against our platform ICP.
@@ -411,6 +427,10 @@ async def qualify_company(
         request_id=request_id,
         db=db,
         session_id=request.session_id,
+        tenant_id=tenant_id,
+        create_tenant_id=create_tenant_id,
+        created_by=created_by,
+        user_id=user_id,
     )
 
     citations = _extract_citations(result.final_answer, result.tool_calls)
@@ -522,7 +542,13 @@ async def finalize_agent_run_response(
 
 
 async def run_sales_agent(
-    request: AgentRunRequest, db: Optional[AsyncSession] = None
+    request: AgentRunRequest,
+    db: Optional[AsyncSession] = None,
+    *,
+    tenant_id: Optional[str] = None,
+    create_tenant_id: str = "default",
+    created_by: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> AgentRunResponse:
     """
     Unified autonomous sales agent execution (Investigate + Qualify = Run).
@@ -560,6 +586,10 @@ async def run_sales_agent(
         db=db,
         session_id=request.session_id,
         allow_write_tools=request.allow_write_tools,
+        tenant_id=tenant_id,
+        create_tenant_id=create_tenant_id,
+        created_by=created_by,
+        user_id=user_id,
     )
 
     total_latency_ms = round((time.perf_counter() - start_time) * 1000, 2)

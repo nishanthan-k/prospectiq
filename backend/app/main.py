@@ -19,7 +19,14 @@ from app.agent import (
     run_sales_agent,
     sweep_expired_workflow_leases,
 )
-from app.api import health_router, sessions_router, tasks_router, workflows_router
+from app.api import (
+    auth_router,
+    health_router,
+    sessions_router,
+    tasks_router,
+    workflows_router,
+)
+from app.core.auth import AuthPrincipal, require_role, scoped_tenant_for
 from app.core.config import get_settings
 from app.core.logger import log
 from app.core.middleware import (
@@ -61,7 +68,10 @@ api_router.include_router(workflows_router)
 
 
 @api_router.post("/chat", dependencies=[rate_limit("chat", tier="expensive")])
-async def chat(request: LLMRequest):
+async def chat(
+    request: LLMRequest,
+    _principal: AuthPrincipal = Depends(require_role("operator")),
+):
     return await call_llm(request)
 
 
@@ -70,7 +80,10 @@ async def chat(request: LLMRequest):
     response_model=ResearchResponse,
     dependencies=[rate_limit("research", tier="expensive")],
 )
-async def research(request: ResearchRequest):
+async def research(
+    request: ResearchRequest,
+    _principal: AuthPrincipal = Depends(require_role("operator")),
+):
     return await conduct_research(request)
 
 
@@ -79,9 +92,20 @@ async def research(request: ResearchRequest):
     response_model=AgentInvestigateResponse,
     dependencies=[rate_limit("agent_investigate", tier="expensive")],
 )
-async def agent_investigate(request: AgentInvestigateRequest, db: AsyncSession = Depends(get_db)):
+async def agent_investigate(
+    request: AgentInvestigateRequest,
+    principal: AuthPrincipal = Depends(require_role("operator")),
+    db: AsyncSession = Depends(get_db),
+):
     try:
-        return await investigate_company(request, db=db)
+        return await investigate_company(
+            request,
+            db=db,
+            tenant_id=scoped_tenant_for(principal),
+            create_tenant_id=principal.tenant_id,
+            created_by=principal.principal_id,
+            user_id=principal.principal_id,
+        )
     except ValueError as exc:
         if "not found" in str(exc).lower():
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -93,9 +117,20 @@ async def agent_investigate(request: AgentInvestigateRequest, db: AsyncSession =
     response_model=AgentQualifyResponse,
     dependencies=[rate_limit("agent_qualify", tier="expensive")],
 )
-async def agent_qualify(request: AgentQualifyRequest, db: AsyncSession = Depends(get_db)):
+async def agent_qualify(
+    request: AgentQualifyRequest,
+    principal: AuthPrincipal = Depends(require_role("operator")),
+    db: AsyncSession = Depends(get_db),
+):
     try:
-        return await qualify_company(request, db=db)
+        return await qualify_company(
+            request,
+            db=db,
+            tenant_id=scoped_tenant_for(principal),
+            create_tenant_id=principal.tenant_id,
+            created_by=principal.principal_id,
+            user_id=principal.principal_id,
+        )
     except ValueError as exc:
         if "not found" in str(exc).lower():
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -107,9 +142,20 @@ async def agent_qualify(request: AgentQualifyRequest, db: AsyncSession = Depends
     response_model=AgentRunResponse,
     dependencies=[rate_limit("agent_run", tier="expensive")],
 )
-async def agent_run(request: AgentRunRequest, db: AsyncSession = Depends(get_db)):
+async def agent_run(
+    request: AgentRunRequest,
+    principal: AuthPrincipal = Depends(require_role("operator")),
+    db: AsyncSession = Depends(get_db),
+):
     try:
-        return await run_sales_agent(request, db=db)
+        return await run_sales_agent(
+            request,
+            db=db,
+            tenant_id=scoped_tenant_for(principal),
+            create_tenant_id=principal.tenant_id,
+            created_by=principal.principal_id,
+            user_id=principal.principal_id,
+        )
     except ValueError as exc:
         if "not found" in str(exc).lower():
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -156,6 +202,7 @@ def create_app() -> FastAPI:
         )
 
     application.include_router(health_router)
+    application.include_router(auth_router)
     application.include_router(api_router)
 
     application.add_middleware(

@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import AuthPrincipal, require_role, scoped_tenant_for
+from app.core.rate_limit import rate_limit
 from app.db import SessionRepository, TaskRepository, get_db
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -66,13 +68,25 @@ class ToolExecutionResponse(BaseModel):
     completed_at: Optional[datetime] = None
 
 
-async def _get_active_task_or_404(task_id: str, db: AsyncSession):
+async def _get_active_task_or_404(
+    task_id: str,
+    db: AsyncSession,
+    *,
+    tenant_id: Optional[str] = None,
+):
     t_repo = TaskRepository(db)
     task = await t_repo.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
     s_repo = SessionRepository(db)
-    if await s_repo.get_session(task.session_id, include_deleted=False) is None:
+    if (
+        await s_repo.get_session(
+            task.session_id,
+            include_deleted=False,
+            tenant_id=tenant_id,
+        )
+        is None
+    ):
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
     return task, t_repo
 
@@ -99,19 +113,33 @@ def to_task_response(task: Any) -> TaskResponse:
     )
 
 
-@router.get("/{task_id}", response_model=TaskResponse)
-async def get_task(task_id: str, db: AsyncSession = Depends(get_db)) -> TaskResponse:
+@router.get(
+    "/{task_id}",
+    response_model=TaskResponse,
+    dependencies=[rate_limit("task_get", tier="standard")],
+)
+async def get_task(
+    task_id: str,
+    principal: AuthPrincipal = Depends(require_role("viewer")),
+    db: AsyncSession = Depends(get_db),
+) -> TaskResponse:
     """Fetch task status, worker lease info, token consumption, and final answer."""
-    task, _ = await _get_active_task_or_404(task_id, db)
+    task, _ = await _get_active_task_or_404(task_id, db, tenant_id=scoped_tenant_for(principal))
     return to_task_response(task)
 
 
-@router.get("/{task_id}/steps", response_model=list[TaskStepResponse])
+@router.get(
+    "/{task_id}/steps",
+    response_model=list[TaskStepResponse],
+    dependencies=[rate_limit("task_steps", tier="standard")],
+)
 async def get_task_steps(
-    task_id: str, db: AsyncSession = Depends(get_db)
+    task_id: str,
+    principal: AuthPrincipal = Depends(require_role("viewer")),
+    db: AsyncSession = Depends(get_db),
 ) -> list[TaskStepResponse]:
     """Fetch full reasoning steps and raw message protocol payloads for a task."""
-    _, repo = await _get_active_task_or_404(task_id, db)
+    _, repo = await _get_active_task_or_404(task_id, db, tenant_id=scoped_tenant_for(principal))
 
     steps = await repo.get_steps(task_id)
     return [
@@ -130,12 +158,18 @@ async def get_task_steps(
     ]
 
 
-@router.get("/{task_id}/tools", response_model=list[ToolExecutionResponse])
+@router.get(
+    "/{task_id}/tools",
+    response_model=list[ToolExecutionResponse],
+    dependencies=[rate_limit("task_tools", tier="standard")],
+)
 async def get_task_tools(
-    task_id: str, db: AsyncSession = Depends(get_db)
+    task_id: str,
+    principal: AuthPrincipal = Depends(require_role("viewer")),
+    db: AsyncSession = Depends(get_db),
 ) -> list[ToolExecutionResponse]:
     """Fetch granular tool execution audit logs with idempotency keys and latencies."""
-    _, repo = await _get_active_task_or_404(task_id, db)
+    _, repo = await _get_active_task_or_404(task_id, db, tenant_id=scoped_tenant_for(principal))
 
     execs = await repo.get_tool_executions(task_id)
     return [
