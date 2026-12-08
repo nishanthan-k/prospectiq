@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-type-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: prospectiq_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      ENVIRONMENT: test
+      AUTH_ENABLED: "false"
+      GEMINI_API_KEY: test-ci-dummy-key
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/prospectiq_test
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/prospectiq_test
+      OPS_WATCHDOG_INTERVAL_SECONDS: "0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12 and sync dependencies
+        working-directory: backend
+        run: uv sync --frozen --extra dev
+
+      - name: Lint and format check
+        working-directory: backend
+        run: |
+          uv run ruff check app tests evals
+          uv run ruff format --check app tests evals
+
+      - name: Scoped static type check
+        working-directory: backend
+        run: |
+          uv run mypy --follow-imports=silent \
+            app/core/middleware.py \
+            app/core/rate_limit.py \
+            app/core/auth.py \
+            app/core/config.py \
+            app/api/health.py \
+            app/api/auth.py \
+            app/api/ops.py \
+            app/observability \
+            evals
+
+      - name: Run database migrations
+        working-directory: backend
+        run: uv run alembic upgrade head
+
+      - name: Run pytest (unit + PostgreSQL integration)
+        working-directory: backend
+        run: uv run pytest -q
+
+      - name: Run Level 6 deterministic offline eval gate
+        working-directory: backend
+        run: |
+          uv run python -m evals.runner \
+            --compare-baseline evals/baselines/v1_baseline.json \
+            --fail-on-regression
+
+  docker-build-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend container image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: false
+          load: false
