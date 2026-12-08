@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.models import AgentRunRequest, AgentRunResponse
 from app.agent.service import run_sales_agent
+from app.core.auth import AuthPrincipal, require_role, scoped_tenant_for
+from app.core.rate_limit import rate_limit
 from app.db import SessionRepository, TaskRepository, get_db
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -80,6 +82,8 @@ class SessionResponse(BaseModel):
     domain: Optional[str] = None
     context: dict[str, Any]
     metadata: dict[str, Any]
+    tenant_id: str = "default"
+    created_by: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -99,6 +103,8 @@ def _to_session_response(sess: Any) -> SessionResponse:
         domain=sess.domain,
         context=sess.context,
         metadata=sess.metadata_,
+        tenant_id=getattr(sess, "tenant_id", "default"),
+        created_by=getattr(sess, "created_by", None),
         created_at=sess.created_at,
         updated_at=sess.updated_at,
     )
@@ -120,9 +126,16 @@ def _to_memory_response(mem: Any) -> SessionMemoryResponse:
     )
 
 
-@router.post("", response_model=SessionResponse, status_code=201)
+@router.post(
+    "",
+    response_model=SessionResponse,
+    status_code=201,
+    dependencies=[rate_limit("sessions_create", tier="standard")],
+)
 async def create_session(
-    request: SessionCreateRequest, db: AsyncSession = Depends(get_db)
+    request: SessionCreateRequest,
+    principal: AuthPrincipal = Depends(require_role("operator")),
+    db: AsyncSession = Depends(get_db),
 ) -> SessionResponse:
     """Create a new persistent prospect research session."""
     repo = SessionRepository(db)
@@ -132,29 +145,46 @@ async def create_session(
         domain=request.domain,
         context=request.context,
         metadata=request.metadata,
+        tenant_id=principal.tenant_id,
+        created_by=principal.principal_id,
     )
     return _to_session_response(sess)
 
 
-@router.get("", response_model=list[SessionResponse])
+@router.get(
+    "",
+    response_model=list[SessionResponse],
+    dependencies=[rate_limit("sessions_list", tier="standard")],
+)
 async def list_sessions(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    principal: AuthPrincipal = Depends(require_role("viewer")),
     db: AsyncSession = Depends(get_db),
 ) -> list[SessionResponse]:
     """List active research sessions ordered by most recently updated."""
     repo = SessionRepository(db)
-    sessions = await repo.list_sessions(limit=limit, offset=offset)
+    sessions = await repo.list_sessions(
+        limit=limit,
+        offset=offset,
+        tenant_id=scoped_tenant_for(principal),
+    )
     return [_to_session_response(s) for s in sessions]
 
 
-@router.get("/{session_id}", response_model=SessionDetailResponse)
+@router.get(
+    "/{session_id}",
+    response_model=SessionDetailResponse,
+    dependencies=[rate_limit("sessions_detail", tier="standard")],
+)
 async def get_session_detail(
-    session_id: str, db: AsyncSession = Depends(get_db)
+    session_id: str,
+    principal: AuthPrincipal = Depends(require_role("viewer")),
+    db: AsyncSession = Depends(get_db),
 ) -> SessionDetailResponse:
     """Fetch session details along with grounded memories and task executions."""
     s_repo = SessionRepository(db)
-    sess = await s_repo.get_session(session_id)
+    sess = await s_repo.get_session(session_id, tenant_id=scoped_tenant_for(principal))
     if sess is None:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
 
@@ -183,13 +213,19 @@ async def get_session_detail(
     )
 
 
-@router.get("/{session_id}/memories", response_model=list[SessionMemoryResponse])
+@router.get(
+    "/{session_id}/memories",
+    response_model=list[SessionMemoryResponse],
+    dependencies=[rate_limit("sessions_memories", tier="standard")],
+)
 async def get_session_memories(
-    session_id: str, db: AsyncSession = Depends(get_db)
+    session_id: str,
+    principal: AuthPrincipal = Depends(require_role("viewer")),
+    db: AsyncSession = Depends(get_db),
 ) -> list[SessionMemoryResponse]:
     """Retrieve all extracted working memories with provenance for a session."""
     s_repo = SessionRepository(db)
-    sess = await s_repo.get_session(session_id)
+    sess = await s_repo.get_session(session_id, tenant_id=scoped_tenant_for(principal))
     if sess is None:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
 
@@ -197,31 +233,54 @@ async def get_session_memories(
     return [_to_memory_response(m) for m in memories]
 
 
-@router.delete("/{session_id}")
-async def delete_session(session_id: str, db: AsyncSession = Depends(get_db)) -> dict[str, str]:
+@router.delete(
+    "/{session_id}",
+    dependencies=[rate_limit("sessions_delete", tier="standard")],
+)
+async def delete_session(
+    session_id: str,
+    principal: AuthPrincipal = Depends(require_role("operator")),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
     """Soft-delete a research session."""
     s_repo = SessionRepository(db)
-    deleted = await s_repo.soft_delete_session(session_id)
+    deleted = await s_repo.soft_delete_session(
+        session_id,
+        tenant_id=scoped_tenant_for(principal),
+    )
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
     return {"status": "deleted", "session_id": session_id}
 
 
-@router.post("/{session_id}/agent/run", response_model=AgentRunResponse)
+@router.post(
+    "/{session_id}/agent/run",
+    response_model=AgentRunResponse,
+    dependencies=[rate_limit("session_agent_run", tier="expensive")],
+)
 async def run_agent_in_session(
     session_id: str,
     request: AgentRunRequest,
+    principal: AuthPrincipal = Depends(require_role("operator")),
     db: AsyncSession = Depends(get_db),
 ) -> AgentRunResponse:
     """Execute an autonomous sales agent goal scoped to an existing session."""
+    tenant_scope = scoped_tenant_for(principal)
     s_repo = SessionRepository(db)
-    sess = await s_repo.get_session(session_id)
+    sess = await s_repo.get_session(session_id, tenant_id=tenant_scope)
     if sess is None:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
 
     scoped_request = request.model_copy(update={"session_id": session_id})
     try:
-        return await run_sales_agent(scoped_request, db=db)
+        return await run_sales_agent(
+            scoped_request,
+            db=db,
+            tenant_id=tenant_scope,
+            create_tenant_id=principal.tenant_id,
+            created_by=principal.principal_id,
+            user_id=principal.principal_id,
+        )
     except ValueError as exc:
         if "not found" in str(exc).lower():
             raise HTTPException(status_code=404, detail=str(exc)) from exc

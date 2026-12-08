@@ -18,6 +18,8 @@ from app.agent.workflows import (
     sweep_expired_workflow_leases,
 )
 from app.api.tasks import TaskResponse, to_task_response
+from app.core.auth import AuthPrincipal, require_role, scoped_tenant_for
+from app.core.rate_limit import rate_limit
 from app.db import TaskConflictError, TaskRepository, TaskStep, get_db
 
 router = APIRouter(tags=["workflows"])
@@ -113,16 +115,26 @@ def _handle_workflow_error(exc: Exception) -> NoReturn:
     raise exc
 
 
-@router.get("/approvals/pending", response_model=list[PendingApprovalDetailResponse])
+@router.get(
+    "/approvals/pending",
+    response_model=list[PendingApprovalDetailResponse],
+    dependencies=[rate_limit("approvals_pending", tier="standard")],
+)
 async def list_pending_approvals(
     session_id: Optional[str] = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    principal: AuthPrincipal = Depends(require_role("viewer")),
     db: AsyncSession = Depends(get_db),
 ) -> list[PendingApprovalDetailResponse]:
     """List pending HITL tool approvals joined with active task and session context."""
     repo = TaskRepository(db)
-    rows = await repo.list_all_pending_approvals(session_id=session_id, limit=limit, offset=offset)
+    rows = await repo.list_all_pending_approvals(
+        session_id=session_id,
+        tenant_id=scoped_tenant_for(principal),
+        limit=limit,
+        offset=offset,
+    )
 
     step_ids = {ex.step_id for ex, _, _ in rows if ex.step_id is not None}
     step_index_by_id: dict[str, int] = {}
@@ -154,51 +166,70 @@ async def list_pending_approvals(
     ]
 
 
-@router.post("/tasks/{task_id}/approve", response_model=AgentRunResponse)
+@router.post(
+    "/tasks/{task_id}/approve",
+    response_model=AgentRunResponse,
+    dependencies=[rate_limit("task_approve", tier="standard")],
+)
 async def approve_task_tool(
     task_id: str,
     request: ApprovalRequest,
+    principal: AuthPrincipal = Depends(require_role("reviewer")),
     db: AsyncSession = Depends(get_db),
 ) -> AgentRunResponse:
     """Approve a pending tool call, execute it idempotently, commit, and resume the workflow."""
+    authoritative_reviewer = request.reviewer if principal.is_anonymous else principal.principal_id
     try:
         return await approve_tool_execution(
             db=db,
             task_id=task_id,
             tool_execution_id=request.tool_execution_id,
-            reviewer=request.reviewer,
+            reviewer=authoritative_reviewer,
             reason=request.reason,
             modified_arguments=request.modified_arguments,
             worker_id=request.worker_id,
+            tenant_id=scoped_tenant_for(principal),
         )
     except (WorkflowNotFoundError, TaskConflictError, ValidationError, ValueError) as exc:
         _handle_workflow_error(exc)
 
 
-@router.post("/tasks/{task_id}/reject", response_model=AgentRunResponse)
+@router.post(
+    "/tasks/{task_id}/reject",
+    response_model=AgentRunResponse,
+    dependencies=[rate_limit("task_reject", tier="standard")],
+)
 async def reject_task_tool(
     task_id: str,
     request: RejectRequest,
+    principal: AuthPrincipal = Depends(require_role("reviewer")),
     db: AsyncSession = Depends(get_db),
 ) -> AgentRunResponse:
     """Reject a pending tool call, record the decision, and resume the workflow so the agent adapts."""
+    authoritative_reviewer = request.reviewer if principal.is_anonymous else principal.principal_id
     try:
         return await reject_tool_execution(
             db=db,
             task_id=task_id,
             tool_execution_id=request.tool_execution_id,
-            reviewer=request.reviewer,
+            reviewer=authoritative_reviewer,
             reason=request.reason,
             worker_id=request.worker_id,
+            tenant_id=scoped_tenant_for(principal),
         )
     except (WorkflowNotFoundError, TaskConflictError, ValidationError, ValueError) as exc:
         _handle_workflow_error(exc)
 
 
-@router.post("/tasks/{task_id}/resume", response_model=AgentRunResponse)
+@router.post(
+    "/tasks/{task_id}/resume",
+    response_model=AgentRunResponse,
+    dependencies=[rate_limit("task_resume", tier="standard")],
+)
 async def resume_task(
     task_id: str,
     request: Optional[ResumeRequest] = Body(default=None),
+    principal: AuthPrincipal = Depends(require_role("operator")),
     db: AsyncSession = Depends(get_db),
 ) -> AgentRunResponse:
     """Claim an INTERRUPTED (or lease-expired RUNNING) workflow task and resume execution."""
@@ -207,38 +238,51 @@ async def resume_task(
             db=db,
             task_id=task_id,
             worker_id=request.worker_id if request else None,
+            tenant_id=scoped_tenant_for(principal),
         )
     except (WorkflowNotFoundError, TaskConflictError, ValidationError, ValueError) as exc:
         _handle_workflow_error(exc)
 
 
-@router.post("/tasks/{task_id}/reconcile", response_model=ReconcileToolResponse)
+@router.post(
+    "/tasks/{task_id}/reconcile",
+    response_model=ReconcileToolResponse,
+    dependencies=[rate_limit("task_reconcile", tier="standard")],
+)
 async def reconcile_task_tool(
     task_id: str,
     request: ReconcileUnknownRequest,
+    principal: AuthPrincipal = Depends(require_role("reviewer")),
     db: AsyncSession = Depends(get_db),
 ) -> ReconcileToolResponse:
     """Resolve an UNKNOWN non-idempotent tool execution so the task can be resumed safely."""
+    authoritative_reviewer = request.reviewer if principal.is_anonymous else principal.principal_id
     try:
         summary = await reconcile_unknown_tool(
             db=db,
             task_id=task_id,
             tool_execution_id=request.tool_execution_id,
             outcome=request.outcome,
-            reviewer=request.reviewer,
+            reviewer=authoritative_reviewer,
             note=request.note,
             external_id=request.external_id,
             worker_id=request.worker_id,
+            tenant_id=scoped_tenant_for(principal),
         )
         return ReconcileToolResponse(**summary)
     except (WorkflowNotFoundError, TaskConflictError, ValidationError, ValueError) as exc:
         _handle_workflow_error(exc)
 
 
-@router.post("/tasks/{task_id}/cancel", response_model=TaskResponse)
+@router.post(
+    "/tasks/{task_id}/cancel",
+    response_model=TaskResponse,
+    dependencies=[rate_limit("task_cancel", tier="standard")],
+)
 async def cancel_task(
     task_id: str,
     request: Optional[CancelRequest] = Body(default=None),
+    principal: AuthPrincipal = Depends(require_role("operator")),
     db: AsyncSession = Depends(get_db),
 ) -> TaskResponse:
     """Cancel a WAITING_FOR_APPROVAL or INTERRUPTED workflow task."""
@@ -247,14 +291,20 @@ async def cancel_task(
             db=db,
             task_id=task_id,
             reason=request.reason if request else None,
+            tenant_id=scoped_tenant_for(principal),
         )
         return to_task_response(cancelled)
     except (WorkflowNotFoundError, TaskConflictError, ValidationError, ValueError) as exc:
         _handle_workflow_error(exc)
 
 
-@router.post("/workflows/sweep-leases", response_model=LeaseSweepResponse)
+@router.post(
+    "/workflows/sweep-leases",
+    response_model=LeaseSweepResponse,
+    dependencies=[rate_limit("workflow_sweep", tier="standard")],
+)
 async def sweep_workflow_leases(
+    _principal: AuthPrincipal = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ) -> LeaseSweepResponse:
     """Sweep RUNNING tasks with expired leases to INTERRUPTED and flag orphaned write tools."""

@@ -20,8 +20,10 @@ class SessionRepository:
         domain: Optional[str] = None,
         context: Optional[dict[str, Any]] = None,
         metadata: Optional[dict[str, Any]] = None,
+        tenant_id: str = "default",
+        created_by: Optional[str] = None,
     ) -> Session:
-        """Create and persist a new research session."""
+        """Create and persist a new research session scoped to a tenant."""
         clean_company = company_name.strip() or None if company_name else None
         clean_domain = domain.strip() or None if domain else None
         sess = Session(
@@ -30,35 +32,48 @@ class SessionRepository:
             domain=clean_domain,
             context=context or {},
             metadata_=metadata or {},
+            tenant_id=tenant_id.strip() or "default",
+            created_by=created_by,
         )
         self.db.add(sess)
         await self.db.flush()
         return sess
 
     async def get_session(
-        self, session_id: str, include_deleted: bool = False
+        self,
+        session_id: str,
+        include_deleted: bool = False,
+        tenant_id: Optional[str] = None,
     ) -> Optional[Session]:
-        """Retrieve a session by ID, excluding soft-deleted sessions by default."""
+        """Retrieve a session by ID, excluding soft-deleted sessions and enforcing optional tenant scope."""
         stmt = select(Session).where(Session.id == session_id)
         if not include_deleted:
             stmt = stmt.where(Session.is_deleted.is_(False))
+        if tenant_id is not None:
+            stmt = stmt.where(Session.tenant_id == tenant_id)
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
     async def list_sessions(
-        self, limit: int = 20, offset: int = 0, include_deleted: bool = False
+        self,
+        limit: int = 20,
+        offset: int = 0,
+        include_deleted: bool = False,
+        tenant_id: Optional[str] = None,
     ) -> list[Session]:
-        """List sessions ordered by most recently updated."""
+        """List sessions ordered by most recently updated, filtered by optional tenant scope."""
         stmt = select(Session)
         if not include_deleted:
             stmt = stmt.where(Session.is_deleted.is_(False))
+        if tenant_id is not None:
+            stmt = stmt.where(Session.tenant_id == tenant_id)
         stmt = stmt.order_by(Session.updated_at.desc()).limit(limit).offset(offset)
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
-    async def soft_delete_session(self, session_id: str) -> bool:
-        """Soft-delete a session. Returns True if found and marked deleted."""
-        sess = await self.get_session(session_id, include_deleted=False)
+    async def soft_delete_session(self, session_id: str, tenant_id: Optional[str] = None) -> bool:
+        """Soft-delete a session. Returns True if found (and owned by tenant when scoped)."""
+        sess = await self.get_session(session_id, include_deleted=False, tenant_id=tenant_id)
         if sess is None:
             return False
         now = datetime.now(timezone.utc)

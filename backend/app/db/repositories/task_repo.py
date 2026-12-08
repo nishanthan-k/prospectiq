@@ -536,7 +536,11 @@ class TaskRepository:
         return list((await self.db.execute(stmt)).scalars().all())
 
     async def list_all_pending_approvals(
-        self, session_id: Optional[str] = None, limit: int = 20, offset: int = 0
+        self,
+        session_id: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+        tenant_id: Optional[str] = None,
     ) -> list[tuple[ToolExecution, Task, Session]]:
         """List pending approvals joined with active (non-deleted) Sessions and Tasks."""
         stmt = (
@@ -551,6 +555,8 @@ class TaskRepository:
         )
         if session_id is not None:
             stmt = stmt.where(Task.session_id == session_id)
+        if tenant_id is not None:
+            stmt = stmt.where(Session.tenant_id == tenant_id)
         stmt = stmt.order_by(ToolExecution.created_at.desc()).limit(limit).offset(offset)
         rows = (await self.db.execute(stmt)).all()
         return [(row[0], row[1], row[2]) for row in rows]

@@ -1068,6 +1068,10 @@ class AgentRunner:
         task_id: Optional[str] = None,
         worker_id: Optional[str] = None,
         allow_write_tools: bool = False,
+        tenant_id: Optional[str] = None,
+        create_tenant_id: str = "default",
+        created_by: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> AgentRunResult:
         """
         Execute the autonomous agent loop until the objective is satisfied,
@@ -1097,7 +1101,7 @@ class AgentRunner:
             task_repo = TaskRepository(db)
 
             if active_session_id is not None:
-                sess = await session_repo.get_session(active_session_id)
+                sess = await session_repo.get_session(active_session_id, tenant_id=tenant_id)
                 if sess is None:
                     raise ValueError(f"Session '{active_session_id}' not found")
                 memories = await session_repo.get_memories(active_session_id)
@@ -1131,6 +1135,8 @@ class AgentRunner:
                     company_name=company_name,
                     domain=domain,
                     context={"notes": context} if context else {},
+                    tenant_id=create_tenant_id,
+                    created_by=created_by,
                 )
                 active_session_id = sess.id
 
@@ -1178,7 +1184,11 @@ class AgentRunner:
         )
 
         trace_id = seed_trace_id(active_task_id or req_id)
-        with bind_trace_attributes(session_id=active_session_id, tags=["agent"]):
+        with bind_trace_attributes(
+            session_id=active_session_id,
+            user_id=user_id,
+            tags=["agent"],
+        ):
             async with observe_span(
                 "agent.run",
                 as_type="agent",
