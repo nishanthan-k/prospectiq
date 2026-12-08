@@ -191,18 +191,19 @@ async def test_conduct_research_falls_back_to_search_when_domain_fails():
         )
     ]
 
-    with patch("app.research.service.extract_page", side_effect=mock_extract):
-        with patch(
-            "app.research.service.search_company", return_value=mock_search_results
-        ) as search_mock:
-            with patch("app.research.service.synthesize_evidence") as synth_mock:
-                synth_mock.return_value = (
-                    "Acme is a cloud infrastructure platform.",
-                    [],
-                    False,
-                    [],
-                )
-                resp = await conduct_research(req)
+    with patch("app.research.service.validate_url_async", return_value=(True, None)):
+        with patch("app.research.service.extract_page", side_effect=mock_extract):
+            with patch(
+                "app.research.service.search_company", return_value=mock_search_results
+            ) as search_mock:
+                with patch("app.research.service.synthesize_evidence") as synth_mock:
+                    synth_mock.return_value = (
+                        "Acme is a cloud infrastructure platform.",
+                        [],
+                        False,
+                        [],
+                    )
+                    resp = await conduct_research(req)
 
     # Search was triggered as fallback
     search_mock.assert_called_once_with("Acme Inc", max_results=5)
