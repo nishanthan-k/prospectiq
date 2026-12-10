@@ -26,6 +26,7 @@ from app.agent import (
 from app.agent.async_runner import enqueue_agent_run, get_background_supervisor
 from app.api import (
     auth_router,
+    campaigns_router,
     health_router,
     icp_router,
     ops_router,
@@ -237,6 +238,7 @@ api_router.include_router(tasks_router)
 api_router.include_router(workflows_router)
 api_router.include_router(outreach_router)
 api_router.include_router(icp_router)
+api_router.include_router(campaigns_router)
 
 
 @api_router.post("/chat", dependencies=[rate_limit("chat", tier="expensive")])
