@@ -1,10 +1,12 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.async_runner import enqueue_agent_run
+from app.agent.brief import AccountExecutiveBrief, build_session_brief
 from app.agent.models import AgentRunRequest, AgentRunResponse
 from app.agent.service import run_sales_agent
 from app.core.auth import AuthPrincipal, require_role, scoped_tenant_for
@@ -285,3 +287,58 @@ async def run_agent_in_session(
         if "not found" in str(exc).lower():
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/{session_id}/agent/run-async",
+    status_code=202,
+    dependencies=[rate_limit("session_agent_run_async", tier="expensive")],
+)
+async def run_agent_in_session_async(
+    session_id: str,
+    request: AgentRunRequest,
+    http_request: Request,
+    principal: AuthPrincipal = Depends(require_role("operator")),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Enqueue an asynchronous sales agent run scoped to an existing session."""
+    tenant_scope = scoped_tenant_for(principal)
+    scoped_request = request.model_copy(update={"session_id": session_id})
+    try:
+        return await enqueue_agent_run(
+            request=scoped_request,
+            db=db,
+            fastapi_app=http_request.app,
+            tenant_id=tenant_scope,
+            create_tenant_id=principal.tenant_id,
+            created_by=principal.principal_id,
+            user_id=principal.principal_id,
+        )
+    except ValueError as exc:
+        if "not found" in str(exc).lower():
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get(
+    "/{session_id}/brief",
+    response_model=AccountExecutiveBrief,
+    dependencies=[rate_limit("session_brief", tier="standard")],
+)
+async def get_session_brief(
+    session_id: str,
+    format: str = Query(default="json", pattern="^(json|markdown)$"),
+    principal: AuthPrincipal = Depends(require_role("viewer")),
+    db: AsyncSession = Depends(get_db),
+) -> AccountExecutiveBrief | Response:
+    """Return a combined Account Executive Brief (JSON or downloadable Markdown)."""
+    brief = await build_session_brief(db, session_id, tenant_id=scoped_tenant_for(principal))
+    if brief is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found")
+    if format == "markdown":
+        return Response(
+            content=brief.markdown,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{session_id}_brief.md"'},
+        )
+    return brief

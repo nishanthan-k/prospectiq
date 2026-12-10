@@ -270,3 +270,114 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
     )
+
+
+class IcpProfile(Base):
+    """Tenant-scoped Ideal Customer Profile used for qualification and batch campaigns."""
+
+    __tablename__ = "icp_profiles"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_icp_profiles_tenant_name"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: _new_id("icp"))
+    tenant_id: Mapped[str] = mapped_column(
+        String(128), default="default", server_default="default", nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    criteria: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    value_proposition: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    default_outreach_tone: Mapped[str] = mapped_column(
+        String(64), default="consultative", server_default="consultative", nullable=False
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, onupdate=_utc_now, nullable=False
+    )
+
+
+class Campaign(Base):
+    """Multi-lead autonomous prospecting campaign owned by a tenant."""
+
+    __tablename__ = "campaigns"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: _new_id("cmp"))
+    tenant_id: Mapped[str] = mapped_column(
+        String(128), default="default", server_default="default", nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    icp_profile_id: Mapped[Optional[str]] = mapped_column(
+        String(32), ForeignKey("icp_profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    icp_criteria_snapshot: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    value_proposition_snapshot: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    outreach_tone_snapshot: Mapped[str] = mapped_column(
+        String(64), default="consultative", server_default="consultative", nullable=False
+    )
+    goal_template: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    allow_write_tools: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    max_steps_per_lead: Mapped[int] = mapped_column(
+        Integer, default=6, server_default="6", nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default="QUEUED", server_default="QUEUED", nullable=False, index=True
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, onupdate=_utc_now, nullable=False
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    leads: Mapped[list["CampaignLead"]] = relationship(
+        "CampaignLead",
+        back_populates="campaign",
+        cascade="all, delete-orphan",
+        order_by="CampaignLead.created_at",
+    )
+
+
+class CampaignLead(Base):
+    """Per-company prospect record tracked within a batch Campaign."""
+
+    __tablename__ = "campaign_leads"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: _new_id("lead"))
+    campaign_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tenant_id: Mapped[str] = mapped_column(
+        String(128), default="default", server_default="default", nullable=False, index=True
+    )
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    domain: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    recipient_email: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
+    recipient_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    session_id: Mapped[Optional[str]] = mapped_column(
+        String(32), ForeignKey("sessions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    task_id: Mapped[Optional[str]] = mapped_column(
+        String(32), ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default="QUEUED", server_default="QUEUED", nullable=False, index=True
+    )
+    fit_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    qualification_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, onupdate=_utc_now, nullable=False
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    campaign: Mapped["Campaign"] = relationship("Campaign", back_populates="leads")

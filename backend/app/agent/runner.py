@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.core.json_utils import _safe_parse_json
 from app.core.logger import log
 from app.db.models import Task, TaskStep, ToolExecution
-from app.db.repositories import SessionRepository, TaskRepository
+from app.db.repositories import CampaignRepository, SessionRepository, TaskRepository
 from app.llm import LLMRequest, LLMResponse, ToolCallPayload, call_llm
 from app.observability import (
     bind_trace_attributes,
@@ -403,12 +403,23 @@ class AgentRunner:
         context: Optional[str],
         prior_task_block: str,
         prior_memory_block: str,
+        icp_criteria: Optional[list[str]] = None,
+        value_proposition: Optional[str] = None,
+        outreach_tone: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         initial_user_prompt = f"Goal: {goal.strip()}"
         if company_name:
             initial_user_prompt += f"\nTarget Company: {company_name}"
         if domain:
             initial_user_prompt += f"\nTarget Domain: {domain}"
+        if icp_criteria:
+            crit_lines = "\n".join(f"- {c}" for c in icp_criteria if c.strip())
+            if crit_lines:
+                initial_user_prompt += f"\nICP Qualification Criteria:\n{crit_lines}"
+        if value_proposition:
+            initial_user_prompt += f"\nOur Value Proposition:\n{value_proposition.strip()}"
+        if outreach_tone:
+            initial_user_prompt += f"\nPreferred Outreach Tone: {outreach_tone.strip()}"
         if context:
             initial_user_prompt += f"\nExisting Notes / Context:\n{context}"
         if prior_task_block:
@@ -1093,6 +1104,9 @@ class AgentRunner:
         create_tenant_id: str = "default",
         created_by: Optional[str] = None,
         user_id: Optional[str] = None,
+        icp_criteria: Optional[list[str]] = None,
+        value_proposition: Optional[str] = None,
+        outreach_tone: Optional[str] = None,
     ) -> AgentRunResult:
         """
         Execute the autonomous agent loop until the objective is satisfied,
@@ -1168,6 +1182,9 @@ class AgentRunner:
             context=context,
             prior_task_block=prior_task_block,
             prior_memory_block=prior_memory_block,
+            icp_criteria=icp_criteria,
+            value_proposition=value_proposition,
+            outreach_tone=outreach_tone,
         )
 
         if db is not None and task_repo is not None and active_session_id is not None:
@@ -1179,6 +1196,13 @@ class AgentRunner:
                     raise ValueError(
                         f"Task '{active_task_id}' does not belong to session '{active_session_id}'"
                     )
+                if existing_task.status in ("COMPLETED", "FAILED", "CANCELLED"):
+                    raise ValueError(
+                        f"Task '{active_task_id}' is already in terminal state '{existing_task.status}'"
+                    )
+                if existing_task.initial_messages is None:
+                    existing_task.initial_messages = messages
+                    await db.flush()
             else:
                 created_task = await task_repo.create_task(
                     session_id=active_session_id,
@@ -1267,6 +1291,11 @@ class AgentRunner:
                     },
                 )
                 observe_agent_run(result.status)
+                if db is not None and task_repo is not None and active_task_id is not None:
+                    latest_task = await task_repo.get_task(active_task_id)
+                    if latest_task is not None:
+                        await CampaignRepository(db).sync_lead_from_task(latest_task)
+                        await _commit_checkpoint(db)
                 return result
 
     async def resume(
@@ -1591,4 +1620,8 @@ class AgentRunner:
             req_id=req_id,
         )
         observe_agent_run(resumed.status)
+        latest_task = await task_repo.get_task(task.id)
+        if latest_task is not None:
+            await CampaignRepository(db).sync_lead_from_task(latest_task)
+            await _commit_checkpoint(db)
         return resumed
