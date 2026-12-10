@@ -29,6 +29,7 @@ dependencies = [
     "langfuse>=3.0.0",
     "pyjwt[crypto]>=2.9.0",
     "prometheus-client>=0.21.0",
+    "redis>=5.2.0",
 ]
 
 [project.optional-dependencies]
