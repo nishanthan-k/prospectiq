@@ -2,6 +2,9 @@
 
 from app.db.models import (
     ApiKey,
+    Campaign,
+    CampaignLead,
+    IcpProfile,
     OutreachDispatch,
     Session,
     SessionMemory,
@@ -11,6 +14,8 @@ from app.db.models import (
 )
 from app.db.repositories import (
     ApiKeyRepository,
+    CampaignRepository,
+    IcpProfileRepository,
     SessionRepository,
     TaskConflictError,
     TaskRepository,
@@ -29,6 +34,11 @@ __all__ = [
     "ApiKey",
     "ApiKeyRepository",
     "Base",
+    "Campaign",
+    "CampaignLead",
+    "CampaignRepository",
+    "IcpProfile",
+    "IcpProfileRepository",
     "OutreachDispatch",
     "Session",
     "SessionMemory",

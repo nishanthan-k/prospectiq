@@ -18,6 +18,7 @@ from app.agent.tools.outreach import (
 from app.agent.tools.registry import ToolRegistry, get_default_registry
 from app.core.logger import log
 from app.db import (
+    CampaignRepository,
     SessionRepository,
     Task,
     TaskConflictError,
@@ -760,6 +761,8 @@ async def cancel_workflow_task(
             cancelled = await t_repo.cancel_task(task_id, reason=reason)
             if cancelled is None:
                 raise WorkflowNotFoundError(f"Task '{task_id}' not found")
+            await CampaignRepository(db).sync_lead_from_task(cancelled)
+            await db.commit()
             wf_span.update(output={"task_status": cancelled.status})
             emit_score(
                 "hitl_decision",

@@ -38,14 +38,15 @@ class TaskRepository:
         allowed_tools: Optional[list[str]] = None,
         model: Optional[str] = None,
         initial_messages: Optional[list[dict[str, Any]]] = None,
+        status: str = "PENDING",
     ) -> Task:
-        """Create a new task in PENDING state with optional initial worker lease and execution config."""
+        """Create a new task in PENDING/QUEUED state with optional initial worker lease and execution config."""
         now = datetime.now(timezone.utc)
         lease_expires = now + timedelta(seconds=lease_seconds) if locked_by else None
         task = Task(
             session_id=session_id,
             goal=goal,
-            status="PENDING",
+            status=status,
             max_steps=max_steps,
             allow_write_tools=allow_write_tools,
             allowed_tools=allowed_tools,
@@ -76,7 +77,7 @@ class TaskRepository:
         task = await self.get_task(task_id)
         if task is None:
             return None
-        if task.status in ("COMPLETED", "FAILED"):
+        if task.status in ("COMPLETED", "FAILED", "CANCELLED"):
             raise ValueError(f"Task '{task_id}' is already in terminal state '{task.status}'")
 
         now = datetime.now(timezone.utc)
@@ -215,11 +216,14 @@ class TaskRepository:
         )
 
     async def cancel_task(self, task_id: str, reason: Optional[str] = None) -> Optional[Task]:
-        """Atomically cancel a WAITING_FOR_APPROVAL or INTERRUPTED task."""
+        """Atomically cancel a QUEUED, PENDING, WAITING_FOR_APPROVAL, or INTERRUPTED task."""
         now = datetime.now(timezone.utc)
         stmt = (
             update(Task)
-            .where(Task.id == task_id, Task.status.in_(["WAITING_FOR_APPROVAL", "INTERRUPTED"]))
+            .where(
+                Task.id == task_id,
+                Task.status.in_(["QUEUED", "PENDING", "WAITING_FOR_APPROVAL", "INTERRUPTED"]),
+            )
             .values(
                 status="CANCELLED",
                 error_message=reason or "Task cancelled by user",

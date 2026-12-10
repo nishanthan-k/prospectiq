@@ -486,6 +486,7 @@ async def finalize_agent_run_response(
     total_latency_ms: float,
     company_name: Optional[str] = None,
     db: Optional[AsyncSession] = None,
+    icp_criteria: Optional[list[str]] = None,
 ) -> AgentRunResponse:
     """
     Finalize an AgentRunResult into an AgentRunResponse, extracting verified citations,
@@ -496,6 +497,13 @@ async def finalize_agent_run_response(
     qualification = _extract_qualification_verdict(
         result.final_answer, result.tool_calls, company_name=company_name
     )
+    if (
+        qualification is None
+        and icp_criteria
+        and result.status == "COMPLETED"
+        and result.final_answer.strip()
+    ):
+        qualification = _evaluate_text_against_icp(result.final_answer, criteria=icp_criteria)
     if (
         db is not None
         and result.session_id is not None
@@ -549,6 +557,10 @@ async def run_sales_agent(
     create_tenant_id: str = "default",
     created_by: Optional[str] = None,
     user_id: Optional[str] = None,
+    task_id: Optional[str] = None,
+    icp_criteria: Optional[list[str]] = None,
+    value_proposition: Optional[str] = None,
+    outreach_tone: Optional[str] = None,
 ) -> AgentRunResponse:
     """
     Unified autonomous sales agent execution (Investigate + Qualify = Run).
@@ -585,11 +597,15 @@ async def run_sales_agent(
         request_id=request_id,
         db=db,
         session_id=request.session_id,
+        task_id=task_id,
         allow_write_tools=request.allow_write_tools,
         tenant_id=tenant_id,
         create_tenant_id=create_tenant_id,
         created_by=created_by,
         user_id=user_id,
+        icp_criteria=icp_criteria,
+        value_proposition=value_proposition,
+        outreach_tone=outreach_tone,
     )
 
     total_latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -613,4 +629,5 @@ async def run_sales_agent(
         total_latency_ms=total_latency_ms,
         company_name=request.company_name,
         db=db,
+        icp_criteria=icp_criteria,
     )

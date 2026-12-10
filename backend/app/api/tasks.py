@@ -1,10 +1,12 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.async_runner import open_short_lived_session, stream_task_events
 from app.core.auth import AuthPrincipal, require_role, scoped_tenant_for
 from app.core.rate_limit import rate_limit
 from app.db import SessionRepository, TaskRepository, get_db
@@ -193,3 +195,34 @@ async def get_task_tools(
         )
         for e in execs
     ]
+
+
+@router.get(
+    "/{task_id}/events",
+    dependencies=[rate_limit("task_events", tier="standard")],
+)
+async def get_task_events(
+    task_id: str,
+    request: Request,
+    principal: AuthPrincipal = Depends(require_role("viewer")),
+) -> StreamingResponse:
+    """
+    Authenticated SSE stream of task lifecycle, reasoning steps, and tool updates.
+    Releases its initial DB session before entering the streaming loop so pool_size=5 stays safe.
+    """
+    tenant_scope = scoped_tenant_for(principal)
+    async with open_short_lived_session(request.app) as check_db:
+        await _get_active_task_or_404(task_id, check_db, tenant_id=tenant_scope)
+
+    return StreamingResponse(
+        stream_task_events(
+            task_id=task_id,
+            fastapi_app=request.app,
+            tenant_id=tenant_scope,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

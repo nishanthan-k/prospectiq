@@ -23,9 +23,11 @@ from app.agent import (
     run_sales_agent,
     sweep_expired_workflow_leases,
 )
+from app.agent.async_runner import enqueue_agent_run, get_background_supervisor
 from app.api import (
     auth_router,
     health_router,
+    icp_router,
     ops_router,
     outreach_router,
     sessions_router,
@@ -221,6 +223,7 @@ async def lifespan(_app: FastAPI):
                 await watchdog_task
             except asyncio.CancelledError:
                 pass
+        await get_background_supervisor().shutdown()
         await close_gemini_client()
         await close_rate_limiters()
         await close_db()
@@ -233,6 +236,7 @@ api_router.include_router(sessions_router)
 api_router.include_router(tasks_router)
 api_router.include_router(workflows_router)
 api_router.include_router(outreach_router)
+api_router.include_router(icp_router)
 
 
 @api_router.post("/chat", dependencies=[rate_limit("chat", tier="expensive")])
@@ -319,6 +323,34 @@ async def agent_run(
         return await run_sales_agent(
             request,
             db=db,
+            tenant_id=scoped_tenant_for(principal),
+            create_tenant_id=principal.tenant_id,
+            created_by=principal.principal_id,
+            user_id=principal.principal_id,
+        )
+    except ValueError as exc:
+        if "not found" in str(exc).lower():
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post(
+    "/agent/run-async",
+    status_code=202,
+    dependencies=[rate_limit("agent_run_async", tier="expensive")],
+)
+async def agent_run_async(
+    request: AgentRunRequest,
+    http_request: Request,
+    principal: AuthPrincipal = Depends(require_role("operator")),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Queue an autonomous sales agent run in the background and return `{task_id, session_id}`."""
+    try:
+        return await enqueue_agent_run(
+            request=request,
+            db=db,
+            fastapi_app=http_request.app,
             tenant_id=scoped_tenant_for(principal),
             create_tenant_id=principal.tenant_id,
             created_by=principal.principal_id,
