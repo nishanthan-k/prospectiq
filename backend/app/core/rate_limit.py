@@ -1,18 +1,61 @@
+"""Sliding-window rate limiters (bounded in-memory & atomic async Redis backends)."""
+
+from __future__ import annotations
+
 import hashlib
 import math
 import time
+import uuid
 from collections import deque
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Protocol
 
 from fastapi import Depends, HTTPException, Request
+from redis.asyncio import Redis
+from redis.asyncio import from_url as redis_from_url
+from redis.exceptions import RedisError
 
 from app.core.config import get_settings
+from app.core.logger import log
 
 RateLimitHook = Callable[[str, str], None]
 AbuseBurstHook = Callable[[str, int], None]
 
 _rate_limit_hook: Optional[RateLimitHook] = None
 _abuse_burst_hook: Optional[AbuseBurstHook] = None
+
+# Atomic Redis Lua sliding window using Redis server TIME + unique member IDs.
+# KEYS[1] = rate-limit ZSET key
+# ARGV[1] = window_us (int microseconds)
+# ARGV[2] = limit (int max requests per window)
+# ARGV[3] = unique member id (uuid hex so concurrent same-us calls never collide)
+_REDIS_SLIDING_WINDOW_LUA = """
+local now_parts = redis.call('TIME')
+local now_us = (tonumber(now_parts[1]) * 1000000) + tonumber(now_parts[2])
+local window_us = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local member = ARGV[3]
+local cutoff = now_us - window_us
+
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
+local count = redis.call('ZCARD', KEYS[1])
+
+if count >= limit then
+    local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+    local retry_after = 1
+    if #oldest >= 2 then
+        local oldest_us = tonumber(oldest[2])
+        local wait_us = (oldest_us + window_us) - now_us
+        if wait_us > 0 then
+            retry_after = math.max(1, math.ceil(wait_us / 1000000))
+        end
+    end
+    return {0, retry_after}
+end
+
+redis.call('ZADD', KEYS[1], now_us, member)
+redis.call('PEXPIRE', KEYS[1], math.max(1000, math.ceil(window_us / 1000)))
+return {1, 0}
+"""
 
 
 def register_rate_limit_hooks(
@@ -24,6 +67,22 @@ def register_rate_limit_hooks(
     global _rate_limit_hook, _abuse_burst_hook
     _rate_limit_hook = on_rate_limited
     _abuse_burst_hook = on_abuse_burst
+
+
+class RateLimiterBackend(Protocol):
+    """Async rate-limiter backend contract shared by memory and Redis implementations."""
+
+    async def check_and_record(
+        self,
+        key: str,
+        *,
+        limit: int,
+        max_tracked_keys: int,
+    ) -> tuple[bool, int]:
+        """Return `(allowed, retry_after_seconds)`."""
+        ...
+
+    async def aclose(self) -> None: ...
 
 
 class SlidingWindowLimiter:
@@ -69,14 +128,130 @@ class SlidingWindowLimiter:
         self._buckets.clear()
 
 
+class InMemoryRateLimiterBackend:
+    """Async wrapper adapting bounded in-memory `SlidingWindowLimiter` to `RateLimiterBackend`."""
+
+    def __init__(self, limiter: SlidingWindowLimiter) -> None:
+        self._limiter = limiter
+
+    async def check_and_record(
+        self,
+        key: str,
+        *,
+        limit: int,
+        max_tracked_keys: int,
+    ) -> tuple[bool, int]:
+        return self._limiter.check_and_record(
+            key,
+            limit=limit,
+            max_tracked_keys=max_tracked_keys,
+        )
+
+    async def aclose(self) -> None:
+        return None
+
+
+class RedisSlidingWindowLimiter:
+    """
+    Atomic Redis sorted-set sliding-window limiter with fail-open fallback to memory.
+    Uses Redis server TIME and unique per-request UUID members so multi-worker bursts
+    never collide on identical timestamps.
+    """
+
+    def __init__(
+        self,
+        *,
+        redis_url: str,
+        window_seconds: float = 60.0,
+        key_prefix: str = "prospectiq:rl:",
+        fallback: Optional[SlidingWindowLimiter] = None,
+        client: Optional[Redis] = None,
+    ) -> None:
+        self.redis_url = redis_url
+        self.window_seconds = window_seconds
+        self.key_prefix = key_prefix
+        self._fallback = fallback or SlidingWindowLimiter(window_seconds=window_seconds)
+        self._client: Optional[Redis] = client
+        self._owns_client = client is None
+
+    def _get_client(self) -> Redis:
+        if self._client is None:
+            self._client = redis_from_url(self.redis_url, decode_responses=True)
+            self._owns_client = True
+        return self._client
+
+    async def check_and_record(
+        self,
+        key: str,
+        *,
+        limit: int,
+        max_tracked_keys: int,
+    ) -> tuple[bool, int]:
+        window_us = int(self.window_seconds * 1_000_000)
+        member = uuid.uuid4().hex
+        redis_key = f"{self.key_prefix}{key}"
+        try:
+            client = self._get_client()
+            raw = await client.eval(  # type: ignore[misc]
+                _REDIS_SLIDING_WINDOW_LUA,
+                1,
+                redis_key,
+                str(window_us),
+                str(limit),
+                member,
+            )
+            allowed = bool(int(raw[0]))
+            retry_after = int(raw[1])
+            return allowed, retry_after
+        except (RedisError, OSError) as exc:
+            log.warning(
+                f"Redis rate limiter unavailable ({exc}); failing over to in-memory limiter"
+            )
+            return self._fallback.check_and_record(
+                key,
+                limit=limit,
+                max_tracked_keys=max_tracked_keys,
+            )
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._owns_client:
+            await self._client.aclose()
+            self._client = None
+
+
 _limiter = SlidingWindowLimiter(window_seconds=60.0)
 _abuse_tracker = SlidingWindowLimiter(window_seconds=60.0)
+_memory_backend = InMemoryRateLimiterBackend(_limiter)
+_redis_backend: Optional[RedisSlidingWindowLimiter] = None
+
+
+def _get_active_backend() -> RateLimiterBackend:
+    global _redis_backend
+    settings = get_settings()
+    redis_url = (settings.redis_url or "").strip()
+    if settings.rate_limit_backend == "redis" and redis_url:
+        if _redis_backend is None or _redis_backend.redis_url != redis_url:
+            _redis_backend = RedisSlidingWindowLimiter(
+                redis_url=redis_url,
+                window_seconds=60.0,
+                fallback=_limiter,
+            )
+        return _redis_backend
+    return _memory_backend
 
 
 def reset_rate_limiters() -> None:
     """Reset in-memory sliding-window state cleanly between unit tests."""
     _limiter.reset()
     _abuse_tracker.reset()
+
+
+async def close_rate_limiters() -> None:
+    """Release any open Redis rate-limiter client pool during shutdown."""
+    global _redis_backend
+    if _redis_backend is not None:
+        await _redis_backend.aclose()
+        _redis_backend = None
 
 
 def record_security_event(request: Request, status_code: int) -> None:
@@ -126,7 +301,8 @@ def rate_limit(
             )
         )
         key = _derive_rate_limit_key(request, scope_name)
-        allowed, retry_after = _limiter.check_and_record(
+        backend = _get_active_backend()
+        allowed, retry_after = await backend.check_and_record(
             key,
             limit=effective_limit,
             max_tracked_keys=settings.rate_limit_max_tracked_keys,

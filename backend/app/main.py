@@ -40,7 +40,7 @@ from app.core.middleware import (
     RequestCorrelationMiddleware,
     SecurityHeadersMiddleware,
 )
-from app.core.rate_limit import rate_limit
+from app.core.rate_limit import close_rate_limiters, rate_limit
 from app.db import Session, Task, ToolExecution, close_db, get_db, get_session_factory
 from app.llm import (
     LLMRequest,
@@ -222,6 +222,7 @@ async def lifespan(_app: FastAPI):
             except asyncio.CancelledError:
                 pass
         await close_gemini_client()
+        await close_rate_limiters()
         await close_db()
         await shutdown_alerts()
         shutdown_langfuse()
