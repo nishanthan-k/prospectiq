@@ -237,6 +237,8 @@ class Settings(BaseSettings):
                 "staging and production require outreach_allowed_recipient_domains "
                 "or explicit outreach_allow_all_domains=True when real outreach is enabled"
             )
+        if self.rate_limit_backend == "redis" and not (self.redis_url or "").strip():
+            raise ValueError("rate_limit_backend='redis' requires a non-empty redis_url")
         return self
 
     model_config = SettingsConfigDict(
