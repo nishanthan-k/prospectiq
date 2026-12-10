@@ -135,6 +135,58 @@ class Settings(BaseSettings):
         description="Pending HITL approval age threshold in seconds before emitting a SLA alert",
     )
 
+    # Level 8 Outreach Channels, Campaign Concurrency & SSE Streaming
+    outreach_channel: Literal["simulated", "resend", "smtp"] = Field(
+        default="simulated",
+        description="Outbound email transport: 'simulated', 'resend', or 'smtp'",
+    )
+    outreach_from_email: str = Field(
+        default="",
+        description="Sender email address for real outbound outreach channels",
+    )
+    outreach_from_name: str = Field(
+        default="ProspectIQ",
+        description="Display name used in outbound From headers",
+    )
+    resend_api_key: str = Field(
+        default="",
+        description="API key for Resend transactional email API when OUTREACH_CHANNEL=resend",
+    )
+    smtp_host: str = Field(
+        default="",
+        description="SMTP relay hostname when OUTREACH_CHANNEL=smtp",
+    )
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = Field(default="")
+    smtp_password: str = Field(default="")
+    smtp_use_tls: bool = Field(default=True)
+    outreach_allowed_recipient_domains: list[str] = Field(
+        default_factory=list,
+        description="Optional recipient domain allowlist for outbound outreach emails",
+    )
+    outreach_allow_all_domains: bool = Field(
+        default=False,
+        description="Explicit opt-in allowing real outreach to arbitrary domains in staging/production",
+    )
+    campaign_max_concurrency: int = Field(
+        default=2,
+        ge=1,
+        le=20,
+        description="Maximum concurrent prospect leads processed per replica",
+    )
+    campaign_llm_rpm: int = Field(
+        default=12,
+        ge=0,
+        le=1000,
+        description="Pacing budget (calls/min) across background campaign leads (0 disables pacing)",
+    )
+    task_event_poll_interval_seconds: float = Field(
+        default=0.5,
+        ge=0.1,
+        le=10.0,
+        description="Database tail interval in seconds for GET /api/tasks/{task_id}/events SSE",
+    )
+
     @property
     def docs_enabled(self) -> bool:
         if self.enable_api_docs is not None:
@@ -165,6 +217,26 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "staging and production require a real non-placeholder GEMINI_API_KEY"
                 )
+        if self.outreach_channel == "resend":
+            if not self.outreach_from_email.strip() or not self.resend_api_key.strip():
+                raise ValueError(
+                    "outreach_channel='resend' requires non-empty outreach_from_email and resend_api_key"
+                )
+        elif self.outreach_channel == "smtp":
+            if not self.outreach_from_email.strip() or not self.smtp_host.strip():
+                raise ValueError(
+                    "outreach_channel='smtp' requires non-empty outreach_from_email and smtp_host"
+                )
+        if (
+            self.environment in ("staging", "production")
+            and self.outreach_channel in ("resend", "smtp")
+            and not self.outreach_allowed_recipient_domains
+            and not self.outreach_allow_all_domains
+        ):
+            raise ValueError(
+                "staging and production require outreach_allowed_recipient_domains "
+                "or explicit outreach_allow_all_domains=True when real outreach is enabled"
+            )
         return self
 
     model_config = SettingsConfigDict(

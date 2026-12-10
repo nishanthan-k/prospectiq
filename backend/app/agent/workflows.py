@@ -11,6 +11,10 @@ from app.agent.models import AgentRunResponse, AgentRunResult, PendingApprovalSu
 from app.agent.runner import AgentRunner, _rehydrate_tool_call_trace, _to_pending_summary
 from app.agent.service import finalize_agent_run_response
 from app.agent.tools.base import ToolPermissionLevel
+from app.agent.tools.outreach import (
+    reset_dispatch_idempotency_key,
+    set_dispatch_idempotency_key,
+)
 from app.agent.tools.registry import ToolRegistry, get_default_registry
 from app.core.logger import log
 from app.db import (
@@ -204,6 +208,7 @@ async def _dispatch_approved_send_email(
         await db.commit()
 
         t0 = time.perf_counter()
+        idem_token = set_dispatch_idempotency_key(exec_row.idempotency_key)
         try:
             out = await reg.execute_tool(
                 name=exec_row.tool_name,
@@ -238,6 +243,8 @@ async def _dispatch_approved_send_email(
             )
             await db.commit()
             raise
+        finally:
+            reset_dispatch_idempotency_key(idem_token)
 
         dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         if out.success:
