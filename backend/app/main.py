@@ -27,6 +27,7 @@ from app.api import (
     auth_router,
     health_router,
     ops_router,
+    outreach_router,
     sessions_router,
     tasks_router,
     workflows_router,
@@ -230,6 +231,7 @@ api_router = APIRouter(prefix="/api")
 api_router.include_router(sessions_router)
 api_router.include_router(tasks_router)
 api_router.include_router(workflows_router)
+api_router.include_router(outreach_router)
 
 
 @api_router.post("/chat", dependencies=[rate_limit("chat", tier="expensive")])

@@ -810,3 +810,29 @@ class TaskRepository:
             .order_by(ToolExecution.created_at.asc())
         )
         return list((await self.db.execute(stmt)).scalars().all())
+
+    async def list_outreach_dispatches(
+        self,
+        *,
+        tenant_id: Optional[str] = None,
+        status: Optional[str] = None,
+        session_id: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[tuple[OutreachDispatch, Task, Session]]:
+        """List OutreachDispatch audit records joined to active non-deleted sessions."""
+        stmt = (
+            select(OutreachDispatch, Task, Session)
+            .join(Task, Task.id == OutreachDispatch.task_id)
+            .join(Session, Session.id == Task.session_id)
+            .where(Session.is_deleted.is_(False))
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(Session.tenant_id == tenant_id)
+        if status is not None:
+            stmt = stmt.where(OutreachDispatch.status == status)
+        if session_id is not None:
+            stmt = stmt.where(Session.id == session_id)
+        stmt = stmt.order_by(OutreachDispatch.created_at.desc()).limit(limit).offset(offset)
+        rows = (await self.db.execute(stmt)).all()
+        return [(d, t, s) for d, t, s in rows]
