@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Trash2, UserPlus } from "lucide-react";
+import { KeyRound, RotateCcw, Trash2, UserPlus } from "lucide-react";
 import { api, ApiError } from "../api/client";
-import type { RbacRole } from "../api/types";
+import { RBAC_ROLES, type RbacRole } from "../api/types";
 import { useAuth } from "../context/AuthContext";
 import { StatusBadge } from "../components/StatusBadge";
 
 export function OpsAdminPage() {
-  const { hasMinRole } = useAuth();
+  const { principal, hasMinRole } = useAuth();
   const qc = useQueryClient();
 
   const [keyName, setKeyName] = useState("");
@@ -109,9 +109,24 @@ export function OpsAdminPage() {
     }
   }
 
-  async function handleDeactivateUser(id: string) {
-    await api.deactivateUser(id);
-    await qc.invalidateQueries({ queryKey: ["auth-users"] });
+  async function handleUpdateUserRole(id: string, nextRole: RbacRole) {
+    setUserError(null);
+    try {
+      await api.updateUser(id, { role: nextRole });
+      await qc.invalidateQueries({ queryKey: ["auth-users"] });
+    } catch (err) {
+      setUserError(err instanceof ApiError ? err.detail : "Failed to update user role.");
+    }
+  }
+
+  async function handleToggleUserActive(id: string, currentlyActive: boolean) {
+    setUserError(null);
+    try {
+      await api.updateUser(id, { is_active: !currentlyActive });
+      await qc.invalidateQueries({ queryKey: ["auth-users"] });
+    } catch (err) {
+      setUserError(err instanceof ApiError ? err.detail : "Failed to update user status.");
+    }
   }
 
   const backlog = statusQuery.data?.backlog;
@@ -178,10 +193,11 @@ export function OpsAdminPage() {
                 onChange={(e) => setRole(e.target.value as RbacRole)}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               >
-                <option value="viewer">viewer</option>
-                <option value="operator">operator</option>
-                <option value="reviewer">reviewer</option>
-                <option value="admin">admin</option>
+                {RBAC_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
               </select>
             </div>
             <button
@@ -286,10 +302,11 @@ export function OpsAdminPage() {
             onChange={(e) => setNewUserRole(e.target.value as RbacRole)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
           >
-            <option value="viewer">viewer</option>
-            <option value="operator">operator</option>
-            <option value="reviewer">reviewer</option>
-            <option value="admin">admin</option>
+            {RBAC_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
           </select>
           <button
             type="submit"
@@ -305,29 +322,59 @@ export function OpsAdminPage() {
           </div>
         )}
         <div className="divide-y divide-slate-800/80">
-          {(usersQuery.data ?? []).map((u) => (
-            <div key={u.id} className="flex items-center justify-between py-2.5 text-xs">
-              <div>
-                <div className="font-medium text-white">{u.username}</div>
-                <div className="text-slate-400">
-                  {u.email ? `${u.email} · ` : ""}
-                  {u.role} · tenant: {u.tenant_id}
+          {(usersQuery.data ?? []).map((u) => {
+            const isSelf = principal?.principal_id === u.username;
+            return (
+              <div key={u.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
+                <div>
+                  <div className="flex items-center gap-2 font-medium text-white">
+                    <span>{u.username}</span>
+                    {isSelf && <span className="text-[10px] text-indigo-400">(you)</span>}
+                    <StatusBadge status={u.is_active ? "COMPLETED" : "CANCELLED"} />
+                  </div>
+                  <div className="text-slate-400">
+                    {u.email ? `${u.email} · ` : ""}tenant: {u.tenant_id}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label={`Role for ${u.username}`}
+                    value={u.role}
+                    disabled={isSelf}
+                    onChange={(e) => handleUpdateUserRole(u.id, e.target.value as RbacRole)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white disabled:opacity-50"
+                  >
+                    {RBAC_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                  {u.is_active ? (
+                    <button
+                      type="button"
+                      disabled={isSelf}
+                      onClick={() => handleToggleUserActive(u.id, true)}
+                      aria-label={`Deactivate ${u.username}`}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-40"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleUserActive(u.id, false)}
+                      aria-label={`Reactivate ${u.username}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-emerald-300 hover:bg-slate-800"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Reactivate
+                    </button>
+                  )}
                 </div>
               </div>
-              {u.is_active ? (
-                <button
-                  type="button"
-                  onClick={() => handleDeactivateUser(u.id)}
-                  aria-label={`Deactivate ${u.username}`}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              ) : (
-                <StatusBadge status="CANCELLED" />
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

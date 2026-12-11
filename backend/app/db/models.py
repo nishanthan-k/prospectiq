@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.roles import UserRole
 from app.db.session import Base
 
 
@@ -258,7 +259,7 @@ class ApiKey(Base):
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     principal_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(32), default="operator", nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default=UserRole.OPERATOR.value, nullable=False)
     tenant_id: Mapped[str] = mapped_column(
         String(128), default="default", server_default="default", nullable=False, index=True
     )
@@ -282,7 +283,10 @@ class User(Base):
     email: Mapped[Optional[str]] = mapped_column(String(320), nullable=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(
-        String(32), default="operator", server_default="operator", nullable=False
+        String(32),
+        default=UserRole.OPERATOR.value,
+        server_default=UserRole.OPERATOR.value,
+        nullable=False,
     )
     tenant_id: Mapped[str] = mapped_column(
         String(128), default="default", server_default="default", nullable=False, index=True

@@ -17,7 +17,6 @@ import type {
   ToolExecutionResponse,
   WhoAmIResponse,
   AlertEvent,
-  BootstrapStatusResponse,
   TokenResponse,
   UserSummary,
 } from "./types";
@@ -123,16 +122,6 @@ export const api = {
   whoAmI: (creds?: StoredCredentials | null) =>
     apiFetch<WhoAmIResponse>("/api/auth/me", {
       credsOverride: creds,
-      skipUnauthorizedHook: true,
-    }),
-  getBootstrapStatus: () =>
-    apiFetch<BootstrapStatusResponse>("/api/auth/bootstrap-status", {
-      skipUnauthorizedHook: true,
-    }),
-  bootstrapAdmin: (body: { username: string; password: string; email?: string }) =>
-    apiFetch<TokenResponse>("/api/auth/bootstrap", {
-      method: "POST",
-      body: JSON.stringify(body),
       skipUnauthorizedHook: true,
     }),
   loginWithPassword: (body: { username: string; password: string }) =>
@@ -288,6 +277,14 @@ export const api = {
   }) =>
     apiFetch<UserSummary>("/api/auth/users", {
       method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateUser: (
+    userId: string,
+    body: { role?: RbacRole; is_active?: boolean; password?: string },
+  ) =>
+    apiFetch<UserSummary>(`/api/auth/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
       body: JSON.stringify(body),
     }),
   deactivateUser: (userId: string) =>

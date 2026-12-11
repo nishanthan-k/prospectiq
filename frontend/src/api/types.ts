@@ -1,5 +1,7 @@
 export type RbacRole = "viewer" | "operator" | "reviewer" | "admin";
 
+export const RBAC_ROLES: readonly RbacRole[] = ["viewer", "operator", "reviewer", "admin"];
+
 export const ROLE_LEVELS: Record<RbacRole, number> = {
   viewer: 1,
   operator: 2,
@@ -297,11 +299,6 @@ export interface AsyncRunAccepted {
   task_id: string;
   session_id: string;
   status: string;
-}
-
-export interface BootstrapStatusResponse {
-  has_users: boolean;
-  auth_enabled: boolean;
 }
 
 export interface TokenResponse {

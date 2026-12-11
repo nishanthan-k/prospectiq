@@ -26,16 +26,9 @@ describe("ProspectIQ Level 8 Frontend", () => {
   });
 
   it("treats 401 on initial /api/auth/me boot probe cleanly as opening Sign In modal without error banner", async () => {
-    const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/auth/bootstrap-status") {
-        return Promise.resolve(
-          new Response(JSON.stringify({ has_users: true, auth_enabled: true }), { status: 200 }),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
-      );
-    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     render(
@@ -76,17 +69,10 @@ describe("ProspectIQ Level 8 Frontend", () => {
     });
   });
 
-  it("shows initial admin setup when bootstrap-status reports has_users=false", async () => {
-    const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/auth/bootstrap-status") {
-        return Promise.resolve(
-          new Response(JSON.stringify({ has_users: false, auth_enabled: true }), { status: 200 }),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
-      );
-    });
+  it("switches to API Key / SSO Token tab cleanly without exposing any signup form", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     render(
@@ -96,8 +82,13 @@ describe("ProspectIQ Level 8 Frontend", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Create Initial Admin Account")).toBeInTheDocument();
+      expect(screen.getByText("Sign In to ProspectIQ")).toBeInTheDocument();
     });
+    expect(screen.queryByText(/Create Initial Admin/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "API Key / SSO Token" }));
+    expect(screen.getByLabelText("API Key")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Authenticate with Token" })).toBeInTheDocument();
   });
 
   it("allows reviewer to revise arguments and submit HITL approval cleanly", async () => {

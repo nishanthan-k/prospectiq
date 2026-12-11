@@ -17,15 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import ApiKeyBootstrapConfig, Settings, get_settings
 from app.core.rate_limit import record_security_event
+from app.core.roles import ROLE_LEVELS, UserRole
 from app.db.repositories.api_key_repo import ApiKeyRepository
 from app.db.session import get_db
-
-ROLE_LEVELS: dict[str, int] = {
-    "viewer": 1,
-    "operator": 2,
-    "reviewer": 3,
-    "admin": 4,
-}
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -66,7 +60,7 @@ def get_effective_jwt_secret(settings: Settings) -> str:
 def create_access_token(
     *,
     username: str,
-    role: str,
+    role: UserRole | str,
     tenant_id: str,
     settings: Settings,
 ) -> tuple[str, int]:
@@ -140,7 +134,7 @@ def _match_bootstrap_key(
             matched = cfg
     if matched is None:
         return None
-    role = matched.role if matched.role in ROLE_LEVELS else "viewer"
+    role = matched.role if matched.role in ROLE_LEVELS else UserRole.VIEWER
     return AuthPrincipal(
         principal_id=matched.principal_id,
         role=role,
@@ -176,7 +170,7 @@ def _verify_jwt_token(token: str, settings: Settings) -> Optional[AuthPrincipal]
     sub = payload.get("sub")
     if not sub:
         return None
-    role = str(payload.get("role", "viewer"))
+    role = str(payload.get("role", UserRole.VIEWER))
     if role not in ROLE_LEVELS:
         return None
     tenant_id = str(payload.get("tenant_id", "default") or "default")
@@ -199,7 +193,7 @@ async def get_current_principal(
     if not settings.auth_enabled:
         principal = AuthPrincipal(
             principal_id="anonymous",
-            role="admin",
+            role=UserRole.ADMIN,
             tenant_id="default",
             auth_method="disabled",
             is_anonymous=True,
@@ -222,7 +216,7 @@ async def get_current_principal(
         if row is not None and row.is_active:
             now = datetime.now(timezone.utc)
             if row.expires_at is None or _normalize_utc(row.expires_at) > now:
-                role = row.role if row.role in ROLE_LEVELS else "viewer"
+                role = row.role if row.role in ROLE_LEVELS else UserRole.VIEWER
                 await repo.touch_last_used(row, now=now)
                 principal = AuthPrincipal(
                     principal_id=row.principal_id,
@@ -259,7 +253,7 @@ async def get_current_principal(
     )
 
 
-def require_role(minimum_role: str) -> Callable[..., Awaitable[AuthPrincipal]]:
+def require_role(minimum_role: UserRole | str) -> Callable[..., Awaitable[AuthPrincipal]]:
     """Return a FastAPI dependency enforcing `minimum_role` (`viewer < operator < reviewer < admin`)."""
     if minimum_role not in ROLE_LEVELS:
         raise ValueError(f"Unknown RBAC role: {minimum_role!r}")

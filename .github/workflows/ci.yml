@@ -59,6 +59,7 @@ jobs:
             app/core/middleware.py \
             app/core/rate_limit.py \
             app/core/auth.py \
+            app/core/roles.py \
             app/core/config.py \
             app/api/health.py \
             app/api/auth.py \

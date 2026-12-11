@@ -15,7 +15,6 @@ interface AuthContextValue {
   needsAuthModal: boolean;
   connect: (method: AuthMethodType, token: string) => Promise<void>;
   loginWithPassword: (username: string, password: string) => Promise<void>;
-  bootstrapAdmin: (username: string, password: string, email?: string) => Promise<void>;
   disconnect: () => void;
   hasMinRole: (role: RbacRole) => boolean;
 }
@@ -69,16 +68,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setNeedsAuthModal(false);
   }, []);
 
-  const bootstrapAdmin = useCallback(
-    async (username: string, password: string, email?: string) => {
-      const res = await api.bootstrapAdmin({ username, password, email });
-      setStoredCredentials({ method: "bearer", token: res.access_token });
-      setPrincipal(res.principal);
-      setNeedsAuthModal(false);
-    },
-    [],
-  );
-
   const disconnect = useCallback(() => {
     setStoredCredentials(null);
     void probeAuth();
@@ -100,7 +89,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         needsAuthModal,
         connect,
         loginWithPassword,
-        bootstrapAdmin,
         disconnect,
         hasMinRole,
       }}
