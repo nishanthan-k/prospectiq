@@ -63,6 +63,15 @@ jobs:
             app/api/health.py \
             app/api/auth.py \
             app/api/ops.py \
+            app/api/outreach.py \
+            app/api/icp.py \
+            app/api/campaigns.py \
+            app/agent/tools/outreach.py \
+            app/agent/brief.py \
+            app/agent/async_runner.py \
+            app/agent/campaigns.py \
+            app/db/repositories/icp_repo.py \
+            app/db/repositories/campaign_repo.py \
             app/observability \
             evals
 
@@ -97,3 +106,44 @@ jobs:
           file: ./backend/Dockerfile
           push: false
           load: false
+
+      - name: Build frontend container image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: false
+          load: false
+
+  frontend-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Typecheck frontend
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Test frontend
+        working-directory: frontend
+        run: npm test
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build

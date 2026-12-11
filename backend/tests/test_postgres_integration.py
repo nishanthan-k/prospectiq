@@ -16,6 +16,11 @@ from app.core.config import get_settings
 from app.db import (
     ApiKey,
     ApiKeyRepository,
+    Campaign,
+    CampaignLead,
+    CampaignRepository,
+    IcpProfile,
+    IcpProfileRepository,
     Session,
     SessionRepository,
     Task,
@@ -145,3 +150,106 @@ async def test_postgres_watchdog_advisory_lock(pg_factory, monkeypatch):
     get_settings.cache_clear()
     summary = await run_ops_watchdog_tick(session_factory=pg_factory)
     assert summary["skipped_advisory_lock"] is False
+
+
+@pytest.mark.asyncio
+async def test_postgres_icp_uniqueness_and_campaign_skip_locked_claim(pg_factory):
+    """
+    Verify Level 8 PostgreSQL constraints and concurrency primitives:
+    - `(tenant_id, name)` uniqueness on `icp_profiles`
+    - `SELECT ... FOR UPDATE SKIP LOCKED` atomic `claim_next_queued_lead` across sessions
+    - `sync_lead_from_task` status propagation cleanly with zero leaked test rows
+    """
+    tag = uuid.uuid4().hex[:8]
+    tenant = f"pg-cmp-{tag}"
+    icp_id: str | None = None
+    cmp_id: str | None = None
+    sess_id: str | None = None
+
+    try:
+        async with pg_factory() as db:
+            icp_repo = IcpProfileRepository(db)
+            prof = await icp_repo.create_profile(
+                name=f"PG ICP {tag}",
+                criteria=["Developer APIs"],
+                tenant_id=tenant,
+                created_by="pg-op",
+            )
+            icp_id = prof.id
+
+            c_repo = CampaignRepository(db)
+            cmp_row, leads = await c_repo.create_campaign(
+                name=f"PG Wave {tag}",
+                icp_profile_id=icp_id,
+                icp_criteria_snapshot=["Developer APIs"],
+                leads=[
+                    {"company_name": "Alpha PG"},
+                    {"company_name": "Beta PG"},
+                ],
+                tenant_id=tenant,
+                created_by="pg-op",
+            )
+            cmp_id = cmp_row.id
+
+            sess = await SessionRepository(db).create_session(
+                title=f"PG Cmp Sess {tag}", tenant_id=tenant
+            )
+            sess_id = sess.id
+            await db.commit()
+
+        # Duplicate ICP profile name in same tenant raises IntegrityError
+        async with pg_factory() as dup_db:
+            with pytest.raises(IntegrityError):
+                await IcpProfileRepository(dup_db).create_profile(
+                    name=f"PG ICP {tag}",
+                    criteria=["Cloud"],
+                    tenant_id=tenant,
+                )
+            await dup_db.rollback()
+
+        # Two separate PostgreSQL transactions sequentially/exclusively claim queued leads
+        async with pg_factory() as c1, pg_factory() as c2:
+            lead1 = await CampaignRepository(c1).claim_next_queued_lead(cmp_id)
+            assert lead1 is not None
+            await c1.commit()
+
+            lead2 = await CampaignRepository(c2).claim_next_queued_lead(cmp_id)
+            assert lead2 is not None
+            assert lead2.id != lead1.id
+            await c2.commit()
+
+            # Third claim finds nothing left queued
+            assert await CampaignRepository(c2).claim_next_queued_lead(cmp_id) is None
+
+        # Verify sync_lead_from_task updates CampaignLead & Campaign cleanly
+        async with pg_factory() as db_sync:
+            t_repo = TaskRepository(db_sync)
+            c_repo = CampaignRepository(db_sync)
+            task = await t_repo.create_task(session_id=sess_id, goal="Sync Check")
+            await t_repo.mark_completed(
+                task.id, final_answer="Done", steps_taken=1, total_tokens=5, latency_ms=1.0
+            )
+            await c_repo.update_lead_outcome(
+                lead1.id, status="RUNNING", session_id=sess_id, task_id=task.id
+            )
+            await c_repo.update_lead_outcome(lead2.id, status="COMPLETED")
+            synced = await c_repo.sync_lead_from_task(task)
+            assert synced is not None
+            assert synced.status == "COMPLETED"
+            refreshed_cmp = await c_repo.get_campaign(cmp_id)
+            assert refreshed_cmp is not None
+            assert refreshed_cmp.status == "COMPLETED"
+            await db_sync.commit()
+    finally:
+        async with pg_factory() as cleanup:
+            if cmp_id:
+                await cleanup.execute(
+                    delete(CampaignLead).where(CampaignLead.campaign_id == cmp_id)
+                )
+                await cleanup.execute(delete(Campaign).where(Campaign.id == cmp_id))
+            if icp_id:
+                await cleanup.execute(delete(IcpProfile).where(IcpProfile.id == icp_id))
+            if sess_id:
+                await cleanup.execute(delete(Task).where(Task.session_id == sess_id))
+                await cleanup.execute(delete(Session).where(Session.id == sess_id))
+            await cleanup.commit()
