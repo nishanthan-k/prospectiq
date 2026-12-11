@@ -1,0 +1,60 @@
+{
+  "title": "ProspectIQ Production Overview",
+  "uid": "prospectiq-overview",
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP Request Rate by Route",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (path, status) (rate(prospectiq_http_requests_total[5m]))",
+          "legendFormat": "{{path}} [{{status}}]"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "LLM Token Consumption Rate",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (model, kind) (rate(prospectiq_llm_tokens_total[5m]))",
+          "legendFormat": "{{model}} ({{kind}})"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Pending HITL Approvals",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "targets": [{ "expr": "prospectiq_pending_approvals_gauge" }]
+    },
+    {
+      "id": 4,
+      "title": "Unresolved UNKNOWN Tools",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 },
+      "targets": [{ "expr": "prospectiq_unknown_tools_gauge" }]
+    },
+    {
+      "id": 5,
+      "title": "Operational Alerts Emitted",
+      "type": "timeseries",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum by (severity, category) (increase(prospectiq_alerts_total[15m]))",
+          "legendFormat": "{{severity}} · {{category}}"
+        }
+      ]
+    }
+  ]
+}

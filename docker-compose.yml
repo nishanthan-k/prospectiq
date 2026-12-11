@@ -72,6 +72,10 @@ services:
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:-["*"]}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      OUTREACH_CHANNEL: ${OUTREACH_CHANNEL:-simulated}
+      OUTREACH_ALLOWED_RECIPIENT_DOMAINS: ${OUTREACH_ALLOWED_RECIPIENT_DOMAINS:-[]}
+      OUTREACH_ALLOW_ALL_DOMAINS: ${OUTREACH_ALLOW_ALL_DOMAINS:-false}
+      CAMPAIGN_MAX_CONCURRENCY: ${CAMPAIGN_MAX_CONCURRENCY:-2}
       APP_HOST: 0.0.0.0
       APP_PORT: 8000
     ports:
@@ -83,6 +87,16 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "${FRONTEND_PORT:-3000}:8080"
+    depends_on:
+      - api
     restart: unless-stopped
 
   prometheus:
@@ -97,6 +111,23 @@ services:
       - api
     restart: unless-stopped
 
+  grafana:
+    image: grafana/grafana:11.3.0
+    profiles: ["monitoring", "observability"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   prometheus_data:
+  grafana_data:
