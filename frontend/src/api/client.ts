@@ -17,6 +17,9 @@ import type {
   ToolExecutionResponse,
   WhoAmIResponse,
   AlertEvent,
+  BootstrapStatusResponse,
+  TokenResponse,
+  UserSummary,
 } from "./types";
 
 export type AuthMethodType = "api_key" | "bearer";
@@ -120,6 +123,22 @@ export const api = {
   whoAmI: (creds?: StoredCredentials | null) =>
     apiFetch<WhoAmIResponse>("/api/auth/me", {
       credsOverride: creds,
+      skipUnauthorizedHook: true,
+    }),
+  getBootstrapStatus: () =>
+    apiFetch<BootstrapStatusResponse>("/api/auth/bootstrap-status", {
+      skipUnauthorizedHook: true,
+    }),
+  bootstrapAdmin: (body: { username: string; password: string; email?: string }) =>
+    apiFetch<TokenResponse>("/api/auth/bootstrap", {
+      method: "POST",
+      body: JSON.stringify(body),
+      skipUnauthorizedHook: true,
+    }),
+  loginWithPassword: (body: { username: string; password: string }) =>
+    apiFetch<TokenResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(body),
       skipUnauthorizedHook: true,
     }),
 
@@ -257,6 +276,22 @@ export const api = {
     }),
   revokeApiKey: (keyId: string) =>
     apiFetch<{ id: string; revoked: boolean }>(`/api/auth/keys/${encodeURIComponent(keyId)}`, {
+      method: "DELETE",
+    }),
+  listUsers: () => apiFetch<UserSummary[]>("/api/auth/users"),
+  createUser: (body: {
+    username: string;
+    password: string;
+    email?: string;
+    role: RbacRole;
+    tenant_id?: string;
+  }) =>
+    apiFetch<UserSummary>("/api/auth/users", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deactivateUser: (userId: string) =>
+    apiFetch<{ id: string; revoked: boolean }>(`/api/auth/users/${encodeURIComponent(userId)}`, {
       method: "DELETE",
     }),
 };

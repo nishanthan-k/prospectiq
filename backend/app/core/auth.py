@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
 import jwt
@@ -28,6 +29,66 @@ ROLE_LEVELS: dict[str, int] = {
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 _bearer_scheme = HTTPBearer(auto_error=False)
+_EPHEMERAL_DEV_JWT_SECRET = secrets.token_urlsafe(32)
+
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using salted stdlib scrypt (`scrypt$<salt_hex>$<hash_hex>`)."""
+    salt = os.urandom(16)
+    derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1)
+    return f"scrypt${salt.hex()}${derived.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a password against a salted scrypt digest in constant time."""
+    try:
+        scheme, salt_hex, expected_hex = stored_hash.split("$", 2)
+        if scheme != "scrypt":
+            return False
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(expected_hex)
+    except ValueError:
+        return False
+    actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1)
+    return hmac.compare_digest(actual, expected)
+
+
+def get_effective_jwt_secret(settings: Settings) -> str:
+    """Return configured JWT secret or process-local dev secret in non-prod environments."""
+    configured = settings.jwt_secret_key.strip()
+    if configured:
+        return configured
+    if settings.environment in ("development", "test"):
+        return _EPHEMERAL_DEV_JWT_SECRET
+    return ""
+
+
+def create_access_token(
+    *,
+    username: str,
+    role: str,
+    tenant_id: str,
+    settings: Settings,
+) -> tuple[str, int]:
+    """Mint a signed HS256 JWT matching `_verify_jwt_token` expectations."""
+    secret = get_effective_jwt_secret(settings)
+    if not secret:
+        raise ValueError("JWT signing requires JWT_SECRET_KEY in staging/production")
+    now = datetime.now(timezone.utc)
+    expires_seconds = settings.jwt_expire_minutes * 60
+    payload: dict[str, object] = {
+        "sub": username,
+        "role": role,
+        "tenant_id": tenant_id or "default",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=expires_seconds)).timestamp()),
+    }
+    if settings.jwt_issuer:
+        payload["iss"] = settings.jwt_issuer
+    if settings.jwt_audience:
+        payload["aud"] = settings.jwt_audience
+    token = jwt.encode(payload, secret, algorithm="HS256")
+    return token, expires_seconds
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +154,7 @@ def _verify_jwt_token(token: str, settings: Settings) -> Optional[AuthPrincipal]
     if alg.startswith(("RS", "ES", "PS")):
         verify_key = settings.jwt_public_key
     else:
-        verify_key = settings.jwt_secret_key
+        verify_key = get_effective_jwt_secret(settings)
 
     if not verify_key:
         return None

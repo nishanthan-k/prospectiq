@@ -72,6 +72,7 @@ jobs:
             app/agent/campaigns.py \
             app/db/repositories/icp_repo.py \
             app/db/repositories/campaign_repo.py \
+            app/db/repositories/user_repo.py \
             app/observability \
             evals
 

@@ -11,6 +11,7 @@ from app.db.models import (
     Task,
     TaskStep,
     ToolExecution,
+    User,
 )
 from app.db.repositories import (
     ApiKeyRepository,
@@ -19,6 +20,7 @@ from app.db.repositories import (
     SessionRepository,
     TaskConflictError,
     TaskRepository,
+    UserRepository,
 )
 from app.db.session import (
     Base,
@@ -48,6 +50,8 @@ __all__ = [
     "TaskRepository",
     "TaskStep",
     "ToolExecution",
+    "User",
+    "UserRepository",
     "check_db_connection",
     "close_db",
     "create_db_engine",

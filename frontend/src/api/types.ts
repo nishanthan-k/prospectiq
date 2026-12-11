@@ -298,3 +298,26 @@ export interface AsyncRunAccepted {
   session_id: string;
   status: string;
 }
+
+export interface BootstrapStatusResponse {
+  has_users: boolean;
+  auth_enabled: boolean;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  principal: WhoAmIResponse;
+}
+
+export interface UserSummary {
+  id: string;
+  username: string;
+  email?: string | null;
+  role: RbacRole;
+  tenant_id: string;
+  is_active: boolean;
+  last_login_at?: string | null;
+  created_at: string;
+}

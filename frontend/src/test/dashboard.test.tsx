@@ -25,10 +25,17 @@ describe("ProspectIQ Level 8 Frontend", () => {
     expect(parseSseFrame(": keepalive\n")).toBeNull();
   });
 
-  it("treats 401 on initial /api/auth/me boot probe cleanly as opening ConnectModal without error banner", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
-    );
+  it("treats 401 on initial /api/auth/me boot probe cleanly as opening Sign In modal without error banner", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === "/api/auth/bootstrap-status") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ has_users: true, auth_enabled: true }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
+      );
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(
@@ -38,9 +45,59 @@ describe("ProspectIQ Level 8 Frontend", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Connect to ProspectIQ")).toBeInTheDocument();
+      expect(screen.getByText("Sign In to ProspectIQ")).toBeInTheDocument();
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Password123!" } });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          access_token: "jwt-token-xyz",
+          token_type: "bearer",
+          expires_in: 28800,
+          principal: {
+            principal_id: "admin",
+            role: "admin",
+            tenant_id: "default",
+            auth_method: "jwt",
+            auth_enabled: true,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    await waitFor(() => {
+      expect(sessionStorage.getItem("prospectiq_auth_creds")).toContain("jwt-token-xyz");
+    });
+  });
+
+  it("shows initial admin setup when bootstrap-status reports has_users=false", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === "/api/auth/bootstrap-status") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ has_users: false, auth_enabled: true }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <AuthProvider>
+        <ConnectModal />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Create Initial Admin Account")).toBeInTheDocument();
+    });
   });
 
   it("allows reviewer to revise arguments and submit HITL approval cleanly", async () => {
