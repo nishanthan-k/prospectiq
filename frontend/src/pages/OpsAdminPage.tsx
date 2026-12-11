@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Trash2 } from "lucide-react";
+import { KeyRound, Trash2, UserPlus } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import type { RbacRole } from "../api/types";
 import { useAuth } from "../context/AuthContext";
@@ -15,6 +15,12 @@ export function OpsAdminPage() {
   const [role, setRole] = useState<RbacRole>("operator");
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [newUsername, setNewUsername] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newUserRole, setNewUserRole] = useState<RbacRole>("operator");
+  const [userError, setUserError] = useState<string | null>(null);
 
   const isAdmin = hasMinRole("admin");
 
@@ -35,6 +41,12 @@ export function OpsAdminPage() {
   const keysQuery = useQuery({
     queryKey: ["api-keys"],
     queryFn: api.listApiKeys,
+    enabled: isAdmin,
+  });
+
+  const usersQuery = useQuery({
+    queryKey: ["auth-users"],
+    queryFn: api.listUsers,
     enabled: isAdmin,
   });
 
@@ -72,6 +84,34 @@ export function OpsAdminPage() {
   async function handleRevoke(id: string) {
     await api.revokeApiKey(id);
     await qc.invalidateQueries({ queryKey: ["api-keys"] });
+  }
+
+  async function handleCreateUser(e: FormEvent) {
+    e.preventDefault();
+    setUserError(null);
+    if (!newUsername.trim() || newPassword.length < 8) {
+      setUserError("Username and password (min 8 chars) are required.");
+      return;
+    }
+    try {
+      await api.createUser({
+        username: newUsername.trim(),
+        email: newEmail.trim() || undefined,
+        password: newPassword,
+        role: newUserRole,
+      });
+      setNewUsername("");
+      setNewEmail("");
+      setNewPassword("");
+      await qc.invalidateQueries({ queryKey: ["auth-users"] });
+    } catch (err) {
+      setUserError(err instanceof ApiError ? err.detail : "Failed to create user.");
+    }
+  }
+
+  async function handleDeactivateUser(id: string) {
+    await api.deactivateUser(id);
+    await qc.invalidateQueries({ queryKey: ["auth-users"] });
   }
 
   const backlog = statusQuery.data?.backlog;
@@ -214,6 +254,80 @@ export function OpsAdminPage() {
               ))
             )}
           </div>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-white">Dashboard Users</h2>
+        <form onSubmit={handleCreateUser} className="grid grid-cols-1 gap-3 sm:grid-cols-5">
+          <input
+            type="text"
+            value={newUsername}
+            onChange={(e) => setNewUsername(e.target.value)}
+            placeholder="username"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+          />
+          <input
+            type="email"
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            placeholder="email (optional)"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+          />
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="password (8+ chars)"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+          />
+          <select
+            value={newUserRole}
+            onChange={(e) => setNewUserRole(e.target.value as RbacRole)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+          >
+            <option value="viewer">viewer</option>
+            <option value="operator">operator</option>
+            <option value="reviewer">reviewer</option>
+            <option value="admin">admin</option>
+          </select>
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            Add User
+          </button>
+        </form>
+        {userError && (
+          <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2 text-xs text-rose-300">
+            {userError}
+          </div>
+        )}
+        <div className="divide-y divide-slate-800/80">
+          {(usersQuery.data ?? []).map((u) => (
+            <div key={u.id} className="flex items-center justify-between py-2.5 text-xs">
+              <div>
+                <div className="font-medium text-white">{u.username}</div>
+                <div className="text-slate-400">
+                  {u.email ? `${u.email} · ` : ""}
+                  {u.role} · tenant: {u.tenant_id}
+                </div>
+              </div>
+              {u.is_active ? (
+                <button
+                  type="button"
+                  onClick={() => handleDeactivateUser(u.id)}
+                  aria-label={`Deactivate ${u.username}`}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              ) : (
+                <StatusBadge status="CANCELLED" />
+              )}
+            </div>
+          ))}
         </div>
       </div>
     </div>

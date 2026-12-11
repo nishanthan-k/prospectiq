@@ -14,6 +14,8 @@ interface AuthContextValue {
   isLoading: boolean;
   needsAuthModal: boolean;
   connect: (method: AuthMethodType, token: string) => Promise<void>;
+  loginWithPassword: (username: string, password: string) => Promise<void>;
+  bootstrapAdmin: (username: string, password: string, email?: string) => Promise<void>;
   disconnect: () => void;
   hasMinRole: (role: RbacRole) => boolean;
 }
@@ -32,7 +34,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setPrincipal(me);
       setNeedsAuthModal(false);
     } catch (err) {
-      // Expected on initial unauthenticated boot when AUTH_ENABLED=true
       if (err instanceof ApiError && err.status === 401) {
         setStoredCredentials(null);
       }
@@ -61,6 +62,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setNeedsAuthModal(false);
   }, []);
 
+  const loginWithPassword = useCallback(async (username: string, password: string) => {
+    const res = await api.loginWithPassword({ username, password });
+    setStoredCredentials({ method: "bearer", token: res.access_token });
+    setPrincipal(res.principal);
+    setNeedsAuthModal(false);
+  }, []);
+
+  const bootstrapAdmin = useCallback(
+    async (username: string, password: string, email?: string) => {
+      const res = await api.bootstrapAdmin({ username, password, email });
+      setStoredCredentials({ method: "bearer", token: res.access_token });
+      setPrincipal(res.principal);
+      setNeedsAuthModal(false);
+    },
+    [],
+  );
+
   const disconnect = useCallback(() => {
     setStoredCredentials(null);
     void probeAuth();
@@ -76,7 +94,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ principal, isLoading, needsAuthModal, connect, disconnect, hasMinRole }}
+      value={{
+        principal,
+        isLoading,
+        needsAuthModal,
+        connect,
+        loginWithPassword,
+        bootstrapAdmin,
+        disconnect,
+        hasMinRole,
+      }}
     >
       {children}
     </AuthContext.Provider>

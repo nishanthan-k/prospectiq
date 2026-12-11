@@ -272,6 +272,32 @@ class ApiKey(Base):
     )
 
 
+class User(Base):
+    """Persisted dashboard user account with salted scrypt password hash, role, and tenant."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: _new_id("usr"))
+    username: Mapped[str] = mapped_column(String(120), unique=True, nullable=False, index=True)
+    email: Mapped[Optional[str]] = mapped_column(String(320), nullable=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(32), default="operator", server_default="operator", nullable=False
+    )
+    tenant_id: Mapped[str] = mapped_column(
+        String(128), default="default", server_default="default", nullable=False, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+
+
 class IcpProfile(Base):
     """Tenant-scoped Ideal Customer Profile used for qualification and batch campaigns."""
 

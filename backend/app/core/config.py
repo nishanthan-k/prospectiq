@@ -186,6 +186,12 @@ class Settings(BaseSettings):
         le=10.0,
         description="Database tail interval in seconds for GET /api/tasks/{task_id}/events SSE",
     )
+    jwt_expire_minutes: int = Field(
+        default=480,
+        ge=5,
+        le=43200,
+        description="Access token lifetime in minutes for username/password login",
+    )
 
     @property
     def docs_enabled(self) -> bool:

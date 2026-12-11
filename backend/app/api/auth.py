@@ -5,22 +5,29 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import (
     AuthPrincipal,
+    create_access_token,
     generate_api_key,
     get_current_principal,
+    hash_password,
     require_role,
+    verify_password,
 )
 from app.core.config import Settings, get_settings
-from app.core.rate_limit import rate_limit
+from app.core.rate_limit import rate_limit, record_security_event
 from app.db.repositories.api_key_repo import ApiKeyRepository
+from app.db.repositories.user_repo import UserRepository
 from app.db.session import get_db
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
+
+_DUMMY_SCRYPT_HASH = hash_password("prospectiq-timing-dummy-secret")
 
 
 class WhoAmIResponse(BaseModel):
@@ -60,6 +67,54 @@ class CreateApiKeyResponse(ApiKeySummary):
 class RevokeApiKeyResponse(BaseModel):
     id: str
     revoked: bool
+
+
+class BootstrapStatusResponse(BaseModel):
+    has_users: bool
+    auth_enabled: bool
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=120)
+    password: str = Field(..., min_length=1, max_length=256)
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not cleaned:
+            raise ValueError("username cannot be empty")
+        return cleaned
+
+
+class BootstrapAdminRequest(LoginRequest):
+    password: str = Field(..., min_length=8, max_length=256)
+    email: Optional[str] = Field(default=None, max_length=320)
+
+
+class CreateUserRequest(LoginRequest):
+    password: str = Field(..., min_length=8, max_length=256)
+    email: Optional[str] = Field(default=None, max_length=320)
+    role: Literal["viewer", "operator", "reviewer", "admin"] = "operator"
+    tenant_id: Optional[str] = Field(default=None, min_length=1, max_length=120)
+
+
+class UserSummary(BaseModel):
+    id: str
+    username: str
+    email: Optional[str] = None
+    role: str
+    tenant_id: str
+    is_active: bool
+    last_login_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    principal: WhoAmIResponse
 
 
 def _resolve_key_list_tenant(principal: AuthPrincipal) -> Optional[str]:
@@ -188,3 +243,217 @@ async def revoke_api_key(
         )
     await repo.revoke_key(key_id)
     return RevokeApiKeyResponse(id=key_id, revoked=True)
+
+
+@router.get("/bootstrap-status", response_model=BootstrapStatusResponse)
+async def get_bootstrap_status(
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> BootstrapStatusResponse:
+    """Report whether at least one dashboard user exists cleanly before sign-in."""
+    has_users = (await UserRepository(db).count_users()) > 0
+    return BootstrapStatusResponse(has_users=has_users, auth_enabled=settings.auth_enabled)
+
+
+@router.post(
+    "/bootstrap",
+    response_model=TokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[rate_limit("auth_bootstrap", tier="standard")],
+)
+async def bootstrap_initial_admin(
+    body: BootstrapAdminRequest,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TokenResponse:
+    """Create the initial admin account when zero users exist yet and sign in."""
+    repo = UserRepository(db)
+    if await repo.count_users() > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Users already exist. Ask an administrator to create an account.",
+        )
+
+    row = await repo.create_user(
+        username=body.username,
+        email=body.email,
+        password_hash=hash_password(body.password),
+        role="admin",
+        tenant_id="default",
+    )
+    await repo.touch_last_login(row)
+    await db.commit()
+
+    token, expires_in = create_access_token(
+        username=row.username,
+        role=row.role,
+        tenant_id=row.tenant_id,
+        settings=settings,
+    )
+    return TokenResponse(
+        access_token=token,
+        expires_in=expires_in,
+        principal=WhoAmIResponse(
+            principal_id=row.username,
+            role=row.role,
+            tenant_id=row.tenant_id,
+            auth_method="jwt",
+            auth_enabled=settings.auth_enabled,
+        ),
+    )
+
+
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[rate_limit("auth_login", tier="standard")],
+)
+async def login_with_password(
+    request: Request,
+    body: LoginRequest,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TokenResponse:
+    """Authenticate with username & password and issue an HS256 Bearer JWT."""
+    repo = UserRepository(db)
+    row = await repo.get_by_username(body.username)
+    if row is None:
+        verify_password(body.password, _DUMMY_SCRYPT_HASH)
+        record_security_event(request, status.HTTP_401_UNAUTHORIZED)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password.",
+        )
+
+    if not row.is_active or not verify_password(body.password, row.password_hash):
+        record_security_event(request, status.HTTP_401_UNAUTHORIZED)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password.",
+        )
+
+    await repo.touch_last_login(row)
+    await db.commit()
+
+    token, expires_in = create_access_token(
+        username=row.username,
+        role=row.role,
+        tenant_id=row.tenant_id,
+        settings=settings,
+    )
+    return TokenResponse(
+        access_token=token,
+        expires_in=expires_in,
+        principal=WhoAmIResponse(
+            principal_id=row.username,
+            role=row.role,
+            tenant_id=row.tenant_id,
+            auth_method="jwt",
+            auth_enabled=settings.auth_enabled,
+        ),
+    )
+
+
+@router.get(
+    "/users",
+    response_model=list[UserSummary],
+    dependencies=[rate_limit("auth_users_list", tier="standard")],
+)
+async def list_users(
+    principal: AuthPrincipal = Depends(require_role("admin")),
+    db: AsyncSession = Depends(get_db),
+) -> list[UserSummary]:
+    """List dashboard user accounts (admin-only, tenant-scoped)."""
+    rows = await UserRepository(db).list_users(tenant_id=_resolve_key_list_tenant(principal))
+    return [
+        UserSummary(
+            id=row.id,
+            username=row.username,
+            email=row.email,
+            role=row.role,
+            tenant_id=row.tenant_id,
+            is_active=row.is_active,
+            last_login_at=row.last_login_at,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
+@router.post(
+    "/users",
+    response_model=UserSummary,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[rate_limit("auth_users_create", tier="standard")],
+)
+async def create_user(
+    body: CreateUserRequest,
+    principal: AuthPrincipal = Depends(require_role("admin")),
+    db: AsyncSession = Depends(get_db),
+) -> UserSummary:
+    """Create a dashboard user account (admin-only)."""
+    target_tenant = body.tenant_id or principal.tenant_id or "default"
+    if (
+        not principal.is_anonymous
+        and principal.tenant_id != "default"
+        and target_tenant != principal.tenant_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot create users outside your own tenant.",
+        )
+
+    repo = UserRepository(db)
+    try:
+        row = await repo.create_user(
+            username=body.username,
+            email=body.email,
+            password_hash=hash_password(body.password),
+            role=body.role,
+            tenant_id=target_tenant,
+        )
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Username '{body.username}' already exists.",
+        ) from exc
+
+    return UserSummary(
+        id=row.id,
+        username=row.username,
+        email=row.email,
+        role=row.role,
+        tenant_id=row.tenant_id,
+        is_active=row.is_active,
+        last_login_at=row.last_login_at,
+        created_at=row.created_at,
+    )
+
+
+@router.delete(
+    "/users/{user_id}",
+    response_model=RevokeApiKeyResponse,
+    dependencies=[rate_limit("auth_users_deactivate", tier="standard")],
+)
+async def deactivate_user(
+    user_id: str,
+    principal: AuthPrincipal = Depends(require_role("admin")),
+    db: AsyncSession = Depends(get_db),
+) -> RevokeApiKeyResponse:
+    """Deactivate a user account (admin-only)."""
+    repo = UserRepository(db)
+    row = await repo.get_by_id(user_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    scoped_tenant = _resolve_key_list_tenant(principal)
+    if scoped_tenant is not None and row.tenant_id != scoped_tenant:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if row.username == principal.principal_id:
+        raise HTTPException(
+            status_code=400, detail="Cannot deactivate the currently logged-in user."
+        )
+    await repo.deactivate_user(user_id, tenant_id=scoped_tenant)
+    await db.commit()
+    return RevokeApiKeyResponse(id=user_id, revoked=True)
