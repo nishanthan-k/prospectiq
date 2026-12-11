@@ -24,9 +24,9 @@ async def test_bootstrap_admin_login_and_user_lifecycle(client: AsyncClient, mon
     assert st1.status_code == 200
     assert st1.json() == {"has_users": False, "auth_enabled": True}
 
-    # 2. Bootstrap initial admin
+    # 2. Create initial admin via API endpoint
     boot = await client.post(
-        "/api/auth/bootstrap",
+        "/api/auth/create-admin",
         json={
             "username": "AdminUser",
             "email": "admin@prospectiq.test",
@@ -40,9 +40,15 @@ async def test_bootstrap_admin_login_and_user_lifecycle(client: AsyncClient, mon
     assert boot_data["principal"]["principal_id"] == "adminuser"
     assert boot_data["principal"]["role"] == "admin"
 
-    # Bootstrap status flips cleanly and second bootstrap fails 409
+    # Bootstrap status flips cleanly and second create-admin / bootstrap fails 409
     st2 = await client.get("/api/auth/bootstrap-status")
     assert st2.json()["has_users"] is True
+    assert (
+        await client.post(
+            "/api/auth/create-admin",
+            json={"username": "attacker", "password": "Password123!"},
+        )
+    ).status_code == 409
     assert (
         await client.post(
             "/api/auth/bootstrap",
@@ -114,7 +120,30 @@ async def test_bootstrap_admin_login_and_user_lifecycle(client: AsyncClient, mon
         )
     ).status_code == 403
 
-    # 6. Admin deactivates user -> subsequent login fails 401
+    # 6. Admin promotes viewer -> operator via PATCH /users/{id}
+    promo = await client.patch(
+        f"/api/auth/users/{alice_id}",
+        json={"role": "operator"},
+        headers={"Authorization": f"Bearer {admin_jwt}"},
+    )
+    assert promo.status_code == 200
+    assert promo.json()["role"] == "operator"
+
+    promo_login = await client.post(
+        "/api/auth/login",
+        json={"username": "alice_viewer", "password": "AlicePassword123!"},
+    )
+    assert promo_login.status_code == 200
+    alice_op_jwt = promo_login.json()["access_token"]
+    assert (
+        await client.post(
+            "/api/sessions",
+            json={"title": "Allowed Now"},
+            headers={"Authorization": f"Bearer {alice_op_jwt}"},
+        )
+    ).status_code == 201
+
+    # 7. Admin deactivates user -> login fails 401, reactivating restores login
     assert (
         await client.delete(
             f"/api/auth/users/{alice_id}",
@@ -127,3 +156,16 @@ async def test_bootstrap_admin_login_and_user_lifecycle(client: AsyncClient, mon
             json={"username": "alice_viewer", "password": "AlicePassword123!"},
         )
     ).status_code == 401
+    reactivate = await client.patch(
+        f"/api/auth/users/{alice_id}",
+        json={"is_active": True},
+        headers={"Authorization": f"Bearer {admin_jwt}"},
+    )
+    assert reactivate.status_code == 200
+    assert reactivate.json()["is_active"] is True
+    assert (
+        await client.post(
+            "/api/auth/login",
+            json={"username": "alice_viewer", "password": "AlicePassword123!"},
+        )
+    ).status_code == 200

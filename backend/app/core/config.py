@@ -5,9 +5,11 @@ from typing import Literal, Optional
 from pydantic import AliasChoices, BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.roles import UserRole
+
 ENV_FILE = Path(__file__).resolve().parent.parent.parent / ".env"
 
-RoleType = Literal["viewer", "operator", "reviewer", "admin"]
+RoleType = UserRole
 
 
 class ApiKeyBootstrapConfig(BaseModel):
@@ -16,7 +18,7 @@ class ApiKeyBootstrapConfig(BaseModel):
     key: Optional[str] = None
     key_hash: Optional[str] = None
     principal_id: str = Field(default="api-user", min_length=1, max_length=255)
-    role: RoleType = "operator"
+    role: UserRole = UserRole.OPERATOR
     tenant_id: str = Field(default="default", min_length=1, max_length=128)
 
     @model_validator(mode="after")

@@ -8,6 +8,7 @@ from typing import Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.roles import UserRole
 from app.db.models import User
 
 
@@ -26,7 +27,7 @@ class UserRepository:
         *,
         username: str,
         password_hash: str,
-        role: str = "operator",
+        role: UserRole | str = UserRole.OPERATOR,
         tenant_id: str = "default",
         email: Optional[str] = None,
     ) -> User:
@@ -35,7 +36,7 @@ class UserRepository:
             username=clean_username,
             email=email.strip().lower() if email and email.strip() else None,
             password_hash=password_hash,
-            role=role,
+            role=str(role),
             tenant_id=tenant_id or "default",
             is_active=True,
         )
@@ -68,12 +69,29 @@ class UserRepository:
         row.last_login_at = now or datetime.now(timezone.utc)
         await self.db.flush()
 
-    async def deactivate_user(self, user_id: str, tenant_id: Optional[str] = None) -> bool:
+    async def update_user(
+        self,
+        user_id: str,
+        *,
+        role: Optional[UserRole | str] = None,
+        is_active: Optional[bool] = None,
+        password_hash: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+    ) -> Optional[User]:
         row = await self.get_by_id(user_id)
         if row is None:
-            return False
+            return None
         if tenant_id is not None and row.tenant_id != tenant_id:
-            return False
-        row.is_active = False
+            return None
+        if role is not None:
+            row.role = str(role)
+        if is_active is not None:
+            row.is_active = is_active
+        if password_hash is not None:
+            row.password_hash = password_hash
         await self.db.flush()
-        return True
+        return row
+
+    async def deactivate_user(self, user_id: str, tenant_id: Optional[str] = None) -> bool:
+        row = await self.update_user(user_id, is_active=False, tenant_id=tenant_id)
+        return row is not None
