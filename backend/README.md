@@ -196,3 +196,25 @@ uv run pytest -q
 TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/prospectiq uv run pytest -q tests/test_postgres_integration.py
 uv run python -m evals.runner --compare-baseline evals/baselines/v1_baseline.json --fail-on-regression
 ```
+
+---
+
+## Autonomous Outreach, ICP Profiles, Campaigns & Streaming (Level 8)
+
+### Pluggable Outreach Transports (`OUTREACH_CHANNEL`)
+
+- `simulated` (default) logs dispatches locally without external network calls.
+- `resend` dispatches via Resend HTTPS API forwarding `OutreachDispatch.idempotency_key` in `Idempotency-Key`.
+- `smtp` dispatches via STARTTLS/authenticated SMTP cleanly off the async event loop.
+- Enforce `OUTREACH_ALLOWED_RECIPIENT_DOMAINS` (or explicit `OUTREACH_ALLOW_ALL_DOMAINS=true` in `staging`/`production`) and query sent/failed history via `GET /api/outreach/dispatches`.
+
+### Distributed Rate Limiting (`RATE_LIMIT_BACKEND=redis`)
+
+- Configure `RATE_LIMIT_BACKEND=redis` and `REDIS_URL` for atomic sorted-set sliding-window quotas shared across API workers (`--workers > 1`), with fail-open fallback to the bounded in-memory limiter if Redis is transiently unreachable.
+
+### Async Execution, SSE Telemetry, ICP Profiles, AE Briefs & Campaigns
+
+- `POST /api/agent/run-async` & `POST /api/sessions/{session_id}/agent/run-async` — Enqueue runs (`202 Accepted`) and stream live checkpoints via authenticated DB-tailed SSE on `GET /api/tasks/{task_id}/events`.
+- `POST/GET/DELETE /api/icp-profiles` & `GET /api/icp-profiles/defaults` — Manage tenant-scoped qualification criteria, value propositions, and outreach tone.
+- `GET /api/sessions/{session_id}/brief` — Synthesize an Account Executive Brief (JSON or `?format=markdown`).
+- `POST/GET /api/campaigns`, `GET /api/campaigns/{campaign_id}`, `POST /api/campaigns/{campaign_id}/cancel` — Run bounded concurrent multi-lead Investigate → Qualify → HITL Outreach campaigns.
